@@ -18,7 +18,7 @@
     "watchapp": {
       "watchface": false
     },
-    "messageKeys": ["CMD", "TEXT", "STATUS", "REPLY"],
+    "messageKeys": ["CMD", "TEXT", "STATE", "SENT", "AGE", "CHOICES", "ANSWERABLE", "REV", "PART", "PARTS", "BODY", "TOAST"],
     "resources": {
       "media": []
     },
@@ -66,7 +66,9 @@
           "properties": {
             "name": ["shortText"],
             "status": ["shortText", "longText"],
+            "state": ["longText"],
             "sent": ["longText"],
+            "sent_at": ["timestamp"],
             "reply": ["shortText", "longText"],
             "error": ["longText"],
             "question": ["longText"],

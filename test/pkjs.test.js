@@ -1,0 +1,90 @@
+// Runs src/pkjs/index.js against a fake PebbleKit JS host: what reaches the watch for a source
+// update, and that a watch command invokes the plugin once. Run with: node --test test/
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const SCRIPT = fs.readFileSync(path.join(__dirname, '../src/pkjs/index.js'), 'utf8');
+
+function phone({ refuse = 0 } = {}) {
+  const listeners = {};
+  const sent = [];
+  const invoked = [];
+  let source = null;
+  let refusals = refuse;
+  const timers = [];
+  const sandbox = {
+    console: { log() {} }, JSON, Date, Math, String, Promise,
+    setTimeout: (fn) => timers.push(fn),
+    Pebble: {
+      addEventListener: (name, fn) => { listeners[name] = fn; },
+      subscribeToSource: (config) => { source = config; },
+      sendAppMessage: (msg, ok, fail) => {
+        if (refusals > 0) { refusals -= 1; fail({}); return; }
+        sent.push(msg);
+        ok();
+      },
+      invokeAction: (call) => { invoked.push(call); return Promise.resolve({ ok: true }); },
+    },
+  };
+  vm.runInNewContext(SCRIPT, sandbox);
+  listeners.ready();
+  const flush = () => { while (timers.length) timers.shift()(); };
+  return { sent, invoked, flush, data: (props) => source.onData({ instances: [{ properties: props }] }),
+    command: (payload) => listeners.appmessage({ payload }) };
+}
+
+const long = (t) => ({ longText: { text: t } });
+const bytes = (s) => Buffer.byteLength(s, 'utf8');
+
+test('a long reply reaches the watch in frame-sized parts that join back losslessly', () => {
+  const p = phone();
+  const reply = ('Grüße — “quoted” 🎉 ' + 'x'.repeat(40) + '\n').repeat(30); // multibyte across part edges
+  p.data({ state: long('replied'), sent: long('hi'), reply: long(reply) });
+  const [header, ...parts] = p.sent;
+  assert.strictEqual(header.STATE, 'replied');
+  assert.strictEqual(header.PARTS, parts.length);
+  assert.ok(parts.length > 3);
+  for (const part of parts) {
+    assert.strictEqual(part.REV, header.REV);
+    assert.ok(bytes(part.BODY) <= 320, 'part too big: ' + bytes(part.BODY));
+    assert.ok(!/\uFFFD/.test(Buffer.from(part.BODY, 'utf8').toString()), 'split inside a character');
+  }
+  const joined = parts.sort((a, b) => a.PART - b.PART).map((x) => x.BODY).join('');
+  assert.strictEqual(joined, reply.trim().slice(0, 1500));
+});
+
+test('an unchanged refresh sends nothing, so the watch radio stays quiet', () => {
+  const p = phone();
+  const props = { state: long('replied'), reply: long('pong') };
+  p.data(props);
+  const after = p.sent.length;
+  p.data(props);
+  assert.strictEqual(p.sent.length, after);
+});
+
+test('an update the watch refuses while starting is retried, not lost', () => {
+  const p = phone({ refuse: 2 });
+  p.data({ state: long('replied'), reply: long('pong') });
+  p.flush();
+  assert.deepStrictEqual(p.sent.map((m) => m.STATE || m.BODY), ['replied', 'pong']);
+});
+
+test('Markdown is shown as plain text', () => {
+  const p = phone();
+  p.data({ state: long('replied'), reply: long('## Done\n**Bold** and `code`, see [the docs](https://x.y/z).\n- one') });
+  assert.strictEqual(p.sent[1].BODY, 'Done\nBold and code, see the docs.\n• one');
+});
+
+test('a dictated message invokes send_to_agent once; "new" asks for a new conversation', async () => {
+  const p = phone();
+  p.command({ CMD: 'send', TEXT: ' hello ' });
+  p.command({ CMD: 'new', TEXT: 'fresh start' });
+  p.command({ CMD: 'send', TEXT: '   ' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p.invoked.map((c) => [c.action, c.args]))), [
+    ['send_to_agent', { message: 'hello' }],
+    ['send_to_agent', { message: 'fresh start', chat_id: 'new' }],
+  ]);
+});

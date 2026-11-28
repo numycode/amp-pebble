@@ -134,7 +134,7 @@ function applyResult(state, out) {
 // ---------------------------------------------------------------- actions
 
 function questionText(q) {
-  return [q.title, q.message].filter(Boolean).join(': ');
+  return [q.title, q.message].filter(Boolean).join('\n');
 }
 
 // What an action answers once the send came back: the reply itself when it is already there.
@@ -273,9 +273,11 @@ function puckInstance(state, configured) {
   var props = {
     name: { shortText: { text: 'Amp' } },
     status: text(SHORT[status] || status, LONG[status] || status),
+    state: { longText: { text: status } }, // raw status id, for apps that draw their own labels
     updated: { timestamp: { value: Math.floor((state.updatedAt || Date.now()) / 1000) } },
   };
   if (state.sent) props.sent = { longText: { text: state.sent } };
+  if (state.sentAt) props.sent_at = { timestamp: { value: Math.floor(state.sentAt / 1000) } };
   if (state.reply) props.reply = text(state.reply, state.reply);
   if (state.error) props.error = { longText: { text: state.error } };
   if (state.url) props.url = { longText: { text: state.url } };

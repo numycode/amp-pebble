@@ -1,7 +1,15 @@
-// PebbleKit JS (phone). Bridges the watch's app messages to this pbw's own plugin.
+// PebbleKit JS (phone). Bridges the watch app to this pbw's own plugin:
+// - watch -> phone: CMD "hello" | "send" | "new" | "answer", with TEXT
+// - phone -> watch: one header message (STATE, SENT, AGE, CHOICES, ANSWERABLE, REV, PARTS),
+//   then PARTS body messages (REV, PART, BODY), or a TOAST line.
+// Puck's text is untrusted: it is cleaned up for display and nothing else.
 
 var PLUGIN = 'ca09a474-73e1-4b70-81b5-bdf26e63bd74'; // this pbw's uuid (package.json)
-var MAX_FRAME_TEXT = 400; // app message frames carry about 450 bytes
+var PART_BYTES = 320; // app message frames carry about 450 bytes; leave room for keys
+var FIELD_BYTES = 180; // SENT and CHOICES
+var MAX_BODY_CHARS = 1500;
+
+// ---------------------------------------------------------------- outbox
 
 // App messages go one at a time: a second send while one is in flight is refused.
 var outbox = [];
@@ -10,26 +18,125 @@ var sending = false;
 function pump() {
   if (sending || !outbox.length) return;
   sending = true;
-  var msg = outbox.shift();
+  var entry = outbox.shift();
   function next() { sending = false; pump(); }
-  Pebble.sendAppMessage(msg, next, function (e) {
-    console.log('sendAppMessage failed: ' + JSON.stringify(e && e.error || e));
-    next();
+  Pebble.sendAppMessage(entry.msg, next, function () {
+    // These messages only update the display, so retrying is safe (unlike sends to Puck).
+    // The watch refuses them while the app is still starting.
+    entry.tries += 1;
+    if (entry.tries < 4) {
+      outbox.unshift(entry);
+      setTimeout(next, 400 * entry.tries);
+    } else {
+      console.log('watch did not take an update; resending on the next refresh');
+      lastSignature = null;
+      outbox = [];
+      next();
+    }
   });
 }
 
-function clip(text) {
-  text = String(text);
-  return text.length > MAX_FRAME_TEXT ? text.slice(0, MAX_FRAME_TEXT - 1) + '\u2026' : text;
-}
-
 function toWatch(msg) {
-  outbox.push(msg);
+  outbox.push({ msg: msg, tries: 0 });
   pump();
 }
 
+// ---------------------------------------------------------------- text
+
+function utf8Length(ch) {
+  var c = ch.codePointAt(0);
+  return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+}
+
+// Splits text into pieces of at most maxBytes UTF-8 bytes, never inside a character.
+function splitBytes(text, maxBytes) {
+  var parts = [];
+  var part = '';
+  var bytes = 0;
+  for (var ch of text) {
+    var n = utf8Length(ch);
+    if (bytes + n > maxBytes) {
+      parts.push(part);
+      part = '';
+      bytes = 0;
+    }
+    part += ch;
+    bytes += n;
+  }
+  if (part) parts.push(part);
+  return parts;
+}
+
+function clipBytes(text, maxBytes) {
+  var parts = splitBytes(text, maxBytes - 3);
+  return parts.length > 1 ? parts[0] + '\u2026' : parts[0] || '';
+}
+
+// Puck answers in Markdown; the watch shows plain text.
+function plain(text) {
+  return String(text || '')
+    .replace(/```[^\n]*\n?/g, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*]\s+/gm, '\u2022 ')
+    .replace(/\r/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, MAX_BODY_CHARS);
+}
+
+// ---------------------------------------------------------------- state to the watch
+
+var lastSignature = null; // what the watch has; unchanged updates are not resent
+var lastView = null;
+var denied = false; // set when an action is refused for permissions, cleared by the next send
+
 function prop(p, name, shape) {
-  return p[name] && p[name][shape || 'longText'] ? p[name][shape || 'longText'].text : '';
+  var v = p[name] && p[name][shape || 'longText'];
+  return v ? (v.text !== undefined ? v.text : v.value) : null;
+}
+
+function viewFrom(p) {
+  var state = prop(p, 'state') || 'idle';
+  var question = prop(p, 'question');
+  var body = state === 'waiting_for_user' ? question
+    : prop(p, 'error') || prop(p, 'reply') || '';
+  var sentAt = prop(p, 'sent_at', 'timestamp');
+  return {
+    state: state,
+    sent: plain(prop(p, 'sent')),
+    sentAt: sentAt,
+    choices: state === 'waiting_for_user' ? prop(p, 'choices') || '' : '',
+    answerable: prop(p, 'answerable', 'boolean') ? 1 : 0,
+    body: plain(body),
+  };
+}
+
+function push(view, force) {
+  if (denied) view = { state: 'denied', sent: view.sent, choices: '', answerable: 0, body: '' };
+  var signature = JSON.stringify([view.state, view.sent, view.choices, view.answerable, view.body]);
+  if (!force && signature === lastSignature) return;
+  lastSignature = signature;
+  var parts = view.body ? splitBytes(view.body, PART_BYTES) : [];
+  var rev = (Date.now() / 1000 | 0) % 100000;
+  var age = view.sentAt ? Math.max(0, Math.round(Date.now() / 1000 - view.sentAt)) : 0;
+  toWatch({
+    STATE: view.state,
+    SENT: clipBytes(view.sent, FIELD_BYTES),
+    AGE: age,
+    CHOICES: clipBytes(view.choices, FIELD_BYTES),
+    ANSWERABLE: view.answerable,
+    REV: rev,
+    PARTS: parts.length,
+  });
+  parts.forEach(function (body, i) { toWatch({ REV: rev, PART: i, BODY: body }); });
+}
+
+function update(view, force) {
+  lastView = view;
+  push(view, force);
 }
 
 Pebble.addEventListener('ready', function () {
@@ -39,28 +146,52 @@ Pebble.addEventListener('ready', function () {
     item: 'puck',
     onData: function (envelope) {
       var p = envelope.instances[0] && envelope.instances[0].properties;
-      if (!p) return;
-      var body = prop(p, 'question') ? prop(p, 'question') + '\n' + prop(p, 'choices')
-        : prop(p, 'error') || prop(p, 'reply');
-      console.log('amp/puck status: ' + prop(p, 'status'));
-      toWatch({ STATUS: prop(p, 'status'), REPLY: clip(body) });
+      if (p) update(viewFrom(p));
     },
     onError: function (err) {
-      toWatch({ STATUS: 'Error: ' + err.code });
+      // Errors are usually transient (the next refresh may work); only permissions need the user.
+      console.log('amp/puck error: ' + err.code);
+      if (err.code === 'PERMISSION_DENIED') {
+        denied = true;
+        if (lastView) push(lastView);
+        else update({ state: 'idle', sent: '', choices: '', answerable: 0, body: '' });
+      }
     },
   });
 });
 
+// ---------------------------------------------------------------- watch commands
+
+function invoke(action, args) {
+  denied = false;
+  // Show the send straight away; the plugin's own state follows within a refresh.
+  update({ state: 'sending', sent: plain(args.message || args.choice), sentAt: Date.now() / 1000,
+    choices: '', answerable: 0, body: '' });
+  // Never retried here: a retry can deliver the message twice.
+  Pebble.invokeAction({ plugin: PLUGIN, action: action, args: args }).then(function (result) {
+    console.log(action + ': ' + (result.ok ? 'ok' : result.code));
+    if (result.ok) return;
+    if (result.code === 'PERMISSION_DENIED') {
+      denied = true;
+      push(lastView, true);
+    } else {
+      toWatch({ TOAST: clipBytes(plain(result.message || result.code), FIELD_BYTES) });
+    }
+  }, function (err) {
+    toWatch({ TOAST: 'Could not reach the plugin: ' + (err && (err.code || err.message) || err) });
+  });
+}
+
 Pebble.addEventListener('appmessage', function (e) {
-  if (e.payload.CMD !== 'send') return;
+  var cmd = e.payload.CMD;
   var text = String(e.payload.TEXT || '').trim();
-  if (!text) return;
-  // Sends are never retried here: a retry can deliver the message twice.
-  Pebble.invokeAction({ plugin: PLUGIN, action: 'send_to_agent', args: { message: text } })
-    .then(function (result) {
-      console.log('send_to_agent: ' + (result.ok ? 'ok' : result.code));
-      if (!result.ok) toWatch({ REPLY: clip(result.message || result.code) });
-    }, function (err) {
-      toWatch({ REPLY: 'Could not reach the plugin: ' + (err && (err.code || err.message) || err) });
-    });
+  if (cmd === 'hello') {
+    if (lastView) push(lastView, true);
+  } else if ((cmd === 'send' || cmd === 'new') && text) {
+    var args = { message: text };
+    if (cmd === 'new') args.chat_id = 'new';
+    invoke('send_to_agent', args);
+  } else if (cmd === 'answer' && text) {
+    invoke('answer', { choice: text });
+  }
 });
