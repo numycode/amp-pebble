@@ -71,18 +71,23 @@ Pebble also publishes agent help: `pebble new-project --ai --alloy <name>` write
 | Fact | Status |
 | --- | --- |
 | Plugins and permissions are on for everyone from Pebble mobile app 2.0.0. Plugins need 2.0.0+. The owner is certain of this, and the docs agree. No preview toggle is needed. | DOCS + owner-confirmed |
+| Versions checked 2026-11-28: plugin guide describes mobile app 2.0.0 (page `last_updated` 2026-11-25); SDK 4.44 (released 2026-11-04, needs pebble-tool 5.1.0+); pebble-tool 5.3.0 and pypkjs 3.1.0 installed in the orb with `uv tool install --python 3.13 pebble-tool` (Python 3.14 not supported). SDK 4.44 builds `manifestVersion` 2 by default. | RAN (orb install) |
 | The Pebble mobile app is one Kotlin Multiplatform codebase for iOS and Android and runs plugins. The plugin guide mentions iOS-specific behavior for built-in sources, so plugins run on iOS. The owner has already installed and set up the official Claude plugin on their iPhone with no watch paired, so plugins install and their settings pages work on iOS without a watch (owner-reported). Running a plugin's own actions and sources without a watch is not shown yet. | DOCS + owner-reported |
 | Plugin publishing uses `pebble login` + `pebble publish`, or Developer Dashboard > New Plugin. The current docs mention no invite gate (an Oct 26 article said publishing was invite-only). Plugins have no screenshots. | DOCS |
-| `Pebble.secureStorage.setItem(key, value)` exists for tokens. The matching read call is not shown in the parts read so far. | DOCS (partial) |
+| `Pebble.secureStorage`: `await getItem(key)`, `setItem(key, value)`, `removeItem(key)`, encrypted by the phone keystore, private to the plugin (**PKJS cannot read it**), deleted when the app is removed ([plugin guide](https://developer.repebble.com/guides/plugins/preview.md)). In the emulator it is plain JSON at `~/.local/share/pebble-sdk/4.44/emery/plugin-secure-storage/<uuid>.json`; `getItem` on a missing key returned null in the `probe_mcp` run. | DOCS + RAN (emulator) |
 | Plugin runtime has `fetch` and `WebSocket` for user-approved hosts, `localStorage` (shared with the app's PKJS), and is started fresh per request (no state in variables). A blocked host rejects with `NotAllowedError`. | DOCS |
+| `fetch` POST to `https://ampcode.com/mcp` from the plugin runtime works in the emulator: `probe_mcp` without a token got HTTP 401 in 222 ms; with the owner's token from `secureStorage`, `initialize` got HTTP 200, `Puck` 1.0.0, protocol `2025-06-18`, in 218 ms (2026-11-28). `localStorage` shared between plugin and PKJS also seen working (echo action wrote it, source read it). | RAN (emulator) |
+| The emulator does **not** enforce permissions: pypkjs `plugins/network.py` says "the phone refuses a request its declared permissions don't cover; the emulator makes it anyway and warns". So the `Internet` prompt, `NotAllowedError`, `PERMISSION_DENIED` and `InvokeAction` checks can only be seen on the phone. | RAN (source read) |
+| `request.first` is marked **Next release** in the plugin guide changelog, so it is not in 2.0.0. Code must work without it. | DOCS |
 | Plugin actions that can send data off the phone make a calling app need `InvokeAction`. A plugin can define its own permission with `kind` `read` / `write` / `exfiltrating` / `dangerous` and guard actions with `callerPermissions`. | DOCS |
 | Settings pages (`configPage`) can only reach declared, allowed `Internet` domains. | DOCS |
 | **Alloy runs only on emery (Pebble Time 2) and gabbro (Pebble Round 2).** Older watches (aplite, basalt, chalk, diorite) need C. The owner has a Core Time 2, which is the `emery` platform (called Pebble Time 2 in the SDK docs). Target `emery` first. | DOCS + owner decision |
-| Alloy has `import Dictation from "pebble/dictation"` (emery and gabbro; needs a connected phone with internet). Options: `byteLength`, `configure({ confirm, errorDialogs })`. The pebble tool has an emulator command that injects a fake dictation result. | DOCS |
+| Alloy has `import Dictation from "pebble/dictation"` (emery and gabbro; needs a connected phone with internet). Options: `byteLength`, `configure({ confirm, errorDialogs })`. In the emulator, run `pebble transcribe "text"` (or `pebble transcribe --error <err>`) before the app starts dictation ([pebble tool](https://developer.repebble.com/guides/tools-and-resources/pebble-tool.md)). | DOCS |
 | PKJS on iOS has only `XMLHttpRequest`, `WebSocket`, timers, `localStorage`, `atob`/`btoa`, `geolocation`, `console`. No `fetch` there. The plugin runtime is documented with `fetch`. | DOCS |
-| `Pebble.oauth.authorize` works in the emulator. Whether plugin sources and actions run in the emulator is not stated. | OPEN |
+| Plugin sources and actions run in the emulator. pypkjs 3.1.0 has a plugin host whose JS is "a verbatim copy of the phone app's" PluginHostJs. `plugin-test` built, installed and showed live tiles on emery. Our own pbw: an Alloy button sends an app message, PKJS calls `Pebble.invokeAction({ plugin: <own uuid>, action: "echo" })`, gets `{ ok: true, text: "echo: hi 1", refreshed: ["amp/hello"] }`, and the `Pebble.subscribeToSource({ plugin: <own uuid> })` subscription re-reads straight away. `Pebble.oauth.authorize` also works in the emulator (DOCS, not used here). | RAN (emulator) |
+| Two `Pebble.sendAppMessage` calls in a row collide (the second one is lost) unless they are queued. PKJS now sends one at a time. | RAN (emulator) |
 | App message frames carry roughly 450 bytes. | DOCS (community write-up) |
-| The Pebble app can connect to a PebbleOS emulator over TCP instead of a watch ("Testing with the Pebble Mobile App" on the Mobile App page). This may give an iOS route to an emulator. It likely needs building the app from source. | OPEN (lead) |
+| The Pebble app can connect to a PebbleOS emulator over TCP. It needs PebbleOS built from source (`pbl qemu`, port 12344). On iOS it works only in the iOS Simulator with the app built from source (`xcrun simctl launch booted coredevices.coreapp -qemu 127.0.0.1:12344`), not on an iPhone. On Android it works through `adb reverse` plus a broadcast ([testing with the mobile app](https://developer.repebble.com/guides/tools-and-resources/testing-with-the-mobile-app.md)). Not needed for now: pypkjs already runs plugins. Use the real watch and iPhone for permission checks. | DOCS (not pursued) |
 
 ### Index (Pebble's assistant) conventions
 
@@ -107,6 +112,28 @@ Keep this light. It is a checklist, not a gate. Items 1 to 4 are quick and worth
 7. **Credential scope (lower priority).** Research whether Amp offers a narrower token (service account keys, scoped access tokens). Report options, with sources. Do not create credentials without approval.
 
 Each finished step updates the ledger: change OPEN to RAN with the evidence.
+
+### Step 0 progress (2026-11-28)
+
+1. Live docs read: RAN. See the version row and the changes noted in the ledger.
+2. Emulator plugin probe: RAN. Plugins run in the pebble tool's emulator.
+3. Hello plugin: RAN in the emulator (echo action + `amp/hello` source, own uuid, from Alloy through PKJS).
+4. Network probe: RAN in the emulator. Without a token: HTTP 401. With the owner's token read from `Pebble.secureStorage`: HTTP 200, `Puck` 1.0.0, protocol `2025-06-18`, 218 ms. The token did not appear in logs. The `Internet` permission prompt can only be checked on the phone (step 6).
+
+## Build and emulator commands (orb or dev machine shell)
+
+Copied from the `pebble new-project --ai --alloy` template and adjusted. Add `--vnc` to every emulator command when there is no display (always in the orb).
+
+```
+uv tool install --python 3.13 pebble-tool && pebble sdk install latest
+env -u AMP_PUCK_TOKEN pebble build               # waf writes the whole environment to .lock-waf_*; keep the token out
+env -u AMP_PUCK_TOKEN pebble install --emulator emery --vnc --logs   # logs stream; stop when done
+pebble emu-button click select --emulator emery --vnc
+pebble screenshot --no-open --emulator emery --vnc out.png
+pebble transcribe "hello"                          # fake dictation result
+pebble kill && pebble wipe                         # emulator in a strange state
+AMP_PUCK_TOKEN=... python3 -I tools/seed-emulator-token.py   # emulator only; never prints the token
+```
 
 ## Reference implementations (read these first)
 
@@ -142,7 +169,7 @@ Plugin sources:
 - `agent/configured`: `configured` boolean, true when a token is stored.
 - `amp/puck`: `status` (short text) and `reply` (short and long text), refreshed about every 5 s by `read_reply` using the stored handle. Truncate replies to fit the app-message limit.
 
-Use `request.first` (if available in the app version in use) to answer quickly on a subscription's first request and do slow work on later ones.
+Use `request.first` (Next release, not in 2.0.0; check before relying on it) to answer quickly on a subscription's first request and do slow work on later ones.
 
 Credentials:
 
@@ -188,7 +215,7 @@ Permission `reason` strings in `package.json` are part of the product's honesty 
 ## Rules for the agent
 
 - Do not publish, spend money, create credentials, or change permissions without explicit approval from the owner.
-- Never ask for, print or commit a token. Tests read it from an environment variable or a private dialog. Never paste a token into a thread, command history or log.
+- Never ask for, print or commit a token. Run `pebble` with `env -u AMP_PUCK_TOKEN`: waf saves the full environment in `.lock-waf_*` files (gitignored, but plain text on disk). This happened once on 2026-11-28; the files were deleted and the pbw was checked clean. Tests read it from an environment variable or a private dialog. Never paste a token into a thread, command history or log.
 - Do not write the store listing text or create icons or other listing art.
 - Prefer small reversible steps. Say where each command runs (dev machine shell, emulator, phone).
 - Separate confirmed facts from guesses. Cite the page you used. Do not invent API names or behavior; if you cannot find it, say so and test it.

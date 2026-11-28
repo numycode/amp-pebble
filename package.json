@@ -1,0 +1,64 @@
+{
+  "name": "amp-pebble",
+  "author": "numycode",
+  "version": "0.1.0",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Amp (dev)",
+    "uuid": "ca09a474-73e1-4b70-81b5-bdf26e63bd74",
+    "projectType": "moddable",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": ["emery"],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": ["CMD", "TEXT", "STATUS", "REPLY"],
+    "resources": {
+      "media": []
+    },
+    "usesPermissions": [
+      {
+        "name": "Internet",
+        "parameters": { "domains": ["ampcode.com"] },
+        "reason": "DRAFT (owner to word): To send your messages to Amp and read its replies",
+        "required": true
+      }
+    ],
+    "plugin": {
+      "description": "Hello-world probe: echoes text back and serves a status line.",
+      "script": "src/plugin/index.js",
+      "sources": [
+        {
+          "category": "amp",
+          "items": ["hello"],
+          "properties": {
+            "status": ["shortText", "longText"]
+          },
+          "supportsMultiple": false,
+          "suggestedRefreshIntervalSec": 60
+        }
+      ],
+      "actions": [
+        {
+          "name": "echo",
+          "description": "Echo the given text back. Test action.",
+          "parameters": {
+            "type": "object",
+            "properties": { "text": { "type": "string" } },
+            "required": ["text"],
+            "additionalProperties": false
+          },
+          "targets": ["amp/hello"]
+        },
+        {
+          "name": "probe_mcp",
+          "description": "Step 0 probe: call initialize on https://ampcode.com/mcp and report the HTTP status and server info. Sends no message to Puck.",
+          "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+        }
+      ]
+    }
+  }
+}
