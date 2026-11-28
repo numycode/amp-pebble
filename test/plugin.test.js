@@ -10,12 +10,12 @@ const SCRIPT = fs.readFileSync(path.join(__dirname, '../src/plugin/index.js'), '
 const TOKEN = 'sgamp_test_token_value';
 
 // A fresh plugin session over shared storage, as the host starts one per request.
-function host(storage, puck) {
+function host(storage, puck, { timers = true } = {}) {
   const handlers = {};
   const calls = puck.calls;
   const sandbox = {
     console: { log() {} },
-    setTimeout, clearTimeout, Promise, JSON, Date, Math, String,
+    ...(timers ? { setTimeout, clearTimeout } : {}), Promise, JSON, Date, Math, String,
     localStorage: {
       getItem: (k) => (k in storage.local ? storage.local[k] : null),
       setItem: (k, v) => { storage.local[k] = String(v); },
@@ -190,4 +190,14 @@ test('settings refuses a token with inner whitespace before contacting Amp', asy
   const out = await host(s, puck).config({ type: 'saveToken', token: 'sgamp_abc\ndef' });
   assert.deepStrictEqual([out.ok, s.secure.ampToken, puck.calls.length], [false, undefined, 0]);
   assert.doesNotMatch(JSON.stringify(out), /sgamp_/);
+});
+
+test('sends and reads work without timers, as in the phone plugin runtime', async () => {
+  const s = storage();
+  const puck = fakePuck((body) => puckResult(body.params.arguments.action === 'send'
+    ? { status: 'working', reply: null, replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' }
+    : { status: 'replied', reply: 'done', replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' }));
+  const sent = await host(s, puck, { timers: false }).action('send_to_agent', { message: 'ping' });
+  assert.strictEqual(sent.ok, true, sent.message);
+  assert.strictEqual(reply(await host(s, puck, { timers: false }).source('amp', 'puck')), 'done');
 });

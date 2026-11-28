@@ -113,7 +113,12 @@ async function callPuck(token, args) {
 
 var DEADLINE = {};
 
+// The phone's plugin runtime has no timers (the emulator's does). There a request simply runs
+// until it finishes or the host gives up; a send the host cut off is resolved by amp/puck.
+var HAS_TIMERS = typeof setTimeout === 'function' && typeof clearTimeout === 'function';
+
 function withDeadline(promise, ms) {
+  if (!HAS_TIMERS) return promise;
   return new Promise(function (resolve, reject) {
     var timer = setTimeout(function () { reject(DEADLINE); }, ms);
     promise.then(
@@ -188,7 +193,7 @@ async function send(message, newConversation, respond) {
     state.error = e.delivered === false ? e.message
       : e.message + ' It may still have arrived: check Amp before sending again.';
     saveState(state);
-    respond.error(e.code, state.error);
+    respond.error(e.code || 'UNKNOWN', state.error);
     return;
   }
   applyResult(state, out);
