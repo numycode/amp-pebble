@@ -469,14 +469,23 @@ const dictation = new Dictation({
 		const text = String(this.read()).trim();
 		if (text) write(new Map([["CMD", dictateAs], ["TEXT", text]]));
 	},
-	onError() {}, // the system shows its own error dialog
+	// The system shows its own dialog for most failures; this makes sure SELECT is never silent.
+	onError(e) {
+		console.log("dictation error " + e);
+		toast("Dictation failed (" + e + ").");
+	},
 });
 dictation.configure({ confirm: true, errorDialogs: true });
 
 function dictate(mode) {
 	if (!connected) return toast("Connect your phone to send to Amp.");
 	dictateAs = mode;
-	dictation.start();
+	try {
+		dictation.start();
+	} catch (e) {
+		console.log("dictation start failed: " + e);
+		toast("Dictation could not start: " + e);
+	}
 }
 
 // BACK only belongs to the app while a confirm dialog is open; otherwise it exits as usual.
