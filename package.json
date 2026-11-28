@@ -18,7 +18,7 @@
     "watchapp": {
       "watchface": false
     },
-    "messageKeys": ["CMD", "TEXT", "STATE", "SENT", "AGE", "CHOICES", "ANSWERABLE", "REV", "PART", "PARTS", "BODY", "TOAST"],
+    "messageKeys": ["CMD", "TEXT", "STATE", "SENT", "AGE", "CHOICES", "REV", "PART", "PARTS", "BODY", "TOAST"],
     "resources": {
       "media": []
     },
@@ -73,7 +73,6 @@
             "error": ["longText"],
             "question": ["longText"],
             "choices": ["longText"],
-            "answerable": ["boolean"],
             "url": ["longText"],
             "updated": ["timestamp"]
           },
@@ -100,20 +99,6 @@
               }
             },
             "required": ["message"],
-            "additionalProperties": false
-          },
-          "targets": ["amp/puck"],
-          "callerPermissions": ["SendToAmp"]
-        },
-        {
-          "name": "answer",
-          "description": "Answer the question Amp Puck is waiting on (amp/puck question) with one of its choices. Use only the choice the user picked.",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "choice": { "type": "string", "description": "One of the choices in amp/puck." }
-            },
-            "required": ["choice"],
             "additionalProperties": false
           },
           "targets": ["amp/puck"],

@@ -132,23 +132,19 @@ test('a send cut off before its handle arrived does not adopt another conversati
   assert.strictEqual(reply(await host(s, puck).source('amp', 'puck')), 'new reply');
 });
 
-test('a question is served, and answer sends only one of its choices', async () => {
+test('a question is served for reading, and there is no action that answers it', async () => {
   const s = storage();
   const question = { title: 'Red or Blue?', message: null, choices: ['Red', 'Blue'], answerableBySend: true };
-  const puck = fakePuck((body) => puckResult(body.params.arguments.params.message === 'Red'
-    ? { status: 'replied', reply: 'Red it is', replyHandle: 'v1:T-1:M-2', conversationID: 'T-1' }
-    : { status: 'waiting_for_user', reply: null, question, replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' }));
+  const puck = fakePuck(() => puckResult({ status: 'waiting_for_user', reply: null, question, replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' }));
   const sent = await host(s, puck).action('send_to_agent', { message: 'ask me' });
-  assert.match(sent.text, /Red or Blue\? \(Red \/ Blue\)/);
+  assert.match(sent.text, /Red or Blue\? \(Red \/ Blue\)\. Answer it in Amp\./);
   const props = (await host(s, puck).source('amp', 'puck')).data.instances[0].properties;
+  assert.strictEqual(props.question.longText.text, 'Red or Blue?');
   assert.strictEqual(props.choices.longText.text, 'Red\nBlue');
-  assert.strictEqual(props.answerable.boolean.value, true);
-
-  const bad = await host(s, puck).action('answer', { choice: 'Green' });
-  assert.strictEqual(bad.code, 'INVALID_ARGS');
+  // A send while Puck's dialog is open is held and delivered later, so nothing may send a choice.
+  const answer = await host(s, puck).action('answer', { choice: 'Red' });
+  assert.strictEqual(answer.code, 'INVALID_REQUEST');
   assert.strictEqual(puck.calls.length, 1);
-  const good = await host(s, puck).action('answer', { choice: 'Red' });
-  assert.strictEqual(good.text, 'Red it is');
 });
 
 test('without a token nothing is sent and agent/configured is false', async () => {

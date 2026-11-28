@@ -152,7 +152,8 @@ function respondToResult(state, respond) {
     respond.ok({ text: state.reply || 'Amp replied.', refreshed: refreshed });
   } else if (state.status === 'waiting_for_user' && state.question) {
     respond.ok({
-      text: 'Amp asks: ' + questionText(state.question) + ' (' + (state.question.choices || []).join(' / ') + ')',
+      text: 'Amp asks: ' + questionText(state.question) + ' (' + (state.question.choices || []).join(' / ') +
+        '). Answer it in Amp.',
       refreshed: refreshed,
     });
   } else {
@@ -214,24 +215,14 @@ async function sendToAgent(args, respond) {
   await send(message, chat === 'new', respond);
 }
 
-async function answer(args, respond) {
-  var state = loadState();
-  var q = state.question;
-  if (state.status !== 'waiting_for_user' || !q) {
-    return respond.error('INVALID_REQUEST', 'Amp is not waiting for an answer.');
-  }
-  if (!q.answerableBySend) return respond.error('INVALID_REQUEST', 'Answer this question in Amp.');
-  if ((q.choices || []).indexOf(args.choice) < 0) {
-    return respond.error('INVALID_ARGS', 'choice must be one of: ' + (q.choices || []).join(', '));
-  }
-  await send(args.choice, false, respond);
-}
+// There is no `answer` action: a send while Puck's question dialog is open does not answer it.
+// Puck holds the message and delivers it after the next one, out of context (AGENTS.md ledger).
+// Questions are answered in Amp.
 
 Pebble.registerActionHandler(async function (request, respond) {
   var args = request.args || {};
   try {
     if (request.action === 'send_to_agent') return await sendToAgent(args, respond);
-    if (request.action === 'answer') return await answer(args, respond);
     respond.error('INVALID_REQUEST', 'Unknown action ' + request.action);
   } catch (e) {
     respond.error('UNKNOWN', 'Unexpected error: ' + (e && e.name));
@@ -293,7 +284,6 @@ function puckInstance(state, configured) {
   if (status === 'waiting_for_user' && state.question) {
     props.question = { longText: { text: clip(questionText(state.question), MAX_TEXT) } };
     props.choices = { longText: { text: clip((state.question.choices || []).join('\n'), MAX_TEXT) } };
-    props.answerable = { boolean: { value: !!state.question.answerableBySend } };
   }
   return { instanceId: 'current', properties: props };
 }

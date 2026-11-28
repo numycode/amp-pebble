@@ -1,6 +1,6 @@
 // PebbleKit JS (phone). Bridges the watch app to this pbw's own plugin:
-// - watch -> phone: CMD "hello" | "send" | "new" | "answer", with TEXT
-// - phone -> watch: one header message (STATE, SENT, AGE, CHOICES, ANSWERABLE, REV, PARTS),
+// - watch -> phone: CMD "hello" | "send" | "new", with TEXT
+// - phone -> watch: one header message (STATE, SENT, AGE, CHOICES, REV, PARTS),
 //   then PARTS body messages (REV, PART, BODY), or a TOAST line.
 // Puck's text is untrusted: it is cleaned up for display and nothing else.
 
@@ -110,14 +110,13 @@ function viewFrom(p) {
     sent: plain(prop(p, 'sent')),
     sentAt: sentAt,
     choices: state === 'waiting_for_user' ? prop(p, 'choices') || '' : '',
-    answerable: prop(p, 'answerable', 'boolean') ? 1 : 0,
     body: plain(body),
   };
 }
 
 function push(view, force) {
-  if (denied) view = { state: 'denied', sent: view.sent, choices: '', answerable: 0, body: '' };
-  var signature = JSON.stringify([view.state, view.sent, view.choices, view.answerable, view.body]);
+  if (denied) view = { state: 'denied', sent: view.sent, choices: '', body: '' };
+  var signature = JSON.stringify([view.state, view.sent, view.choices, view.body]);
   if (!force && signature === lastSignature) return;
   lastSignature = signature;
   var parts = view.body ? splitBytes(view.body, PART_BYTES) : [];
@@ -129,7 +128,6 @@ function push(view, force) {
     SENT: clipBytes(view.sent, FIELD_BYTES),
     AGE: age,
     CHOICES: clipBytes(view.choices, FIELD_BYTES),
-    ANSWERABLE: view.answerable,
     REV: rev,
     PARTS: parts.length,
   });
@@ -156,7 +154,7 @@ Pebble.addEventListener('ready', function () {
       if (err.code === 'PERMISSION_DENIED') {
         denied = true;
         if (lastView) push(lastView);
-        else update({ state: 'idle', sent: '', choices: '', answerable: 0, body: '' });
+        else update({ state: 'idle', sent: '', choices: '', body: '' });
       }
     },
   });
@@ -167,8 +165,8 @@ Pebble.addEventListener('ready', function () {
 function invoke(action, args) {
   denied = false;
   // Show the send straight away; the plugin's own state follows within a refresh.
-  update({ state: 'sending', sent: plain(args.message || args.choice), sentAt: Date.now() / 1000,
-    choices: '', answerable: 0, body: '' });
+  update({ state: 'sending', sent: plain(args.message), sentAt: Date.now() / 1000,
+    choices: '', body: '' });
   // Never retried here: a retry can deliver the message twice.
   Pebble.invokeAction({ plugin: PLUGIN, action: action, args: args }).then(function (result) {
     console.log(action + ': ' + (result.ok ? 'ok' : result.code));
@@ -193,7 +191,5 @@ Pebble.addEventListener('appmessage', function (e) {
     var args = { message: text };
     if (cmd === 'new') args.chat_id = 'new';
     invoke('send_to_agent', args);
-  } else if (cmd === 'answer' && text) {
-    invoke('answer', { choice: text });
   }
 });

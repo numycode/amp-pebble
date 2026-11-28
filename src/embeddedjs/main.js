@@ -7,10 +7,10 @@
 // - An action bar on the right for the three buttons: arrows only when there is more to scroll,
 //   a microphone (dictate) or a check mark (pick a choice) on SELECT.
 // - Conversation view: what you sent (small, grey), then Amp's reply, large when it is short.
-// - Question view: the question, then choices as rows; UP/DOWN move, SELECT asks to confirm.
+// - Question view: the question and its choices, read-only. Answer in Amp: a send while Puck's
+//   question is open is held and delivered later, out of context (see AGENTS.md).
 // - Full-screen cards for what the user has to fix: no token, a denied permission.
-// - Confirm dialogs (SELECT = yes, BACK = no) before answering a question or starting a new
-//   conversation. Short vibration when Amp answers, double when it asks.
+// - A confirm dialog (SELECT = yes, BACK = no) before starting a new conversation. Short vibration when Amp answers, double when it asks.
 // - The last view is kept on the watch, so reopening the app shows it straight away.
 import Poco from "commodetto/Poco";
 import Button from "pebble/button";
@@ -58,7 +58,7 @@ const STATES = {
 
 // ---------------------------------------------------------------- model
 
-const model = { state: "loading", sent: "", body: "", choices: [], answerable: false, since: 0 };
+const model = { state: "loading", sent: "", body: "", choices: [], since: 0 };
 try {
 	const saved = JSON.parse(localStorage.getItem("view"));
 	if (saved) Object.assign(model, saved, { since: Date.now() });
@@ -72,7 +72,6 @@ let fresh = false; // has the phone answered since launch?
 
 const ui = {
 	scroll: 0,
-	sel: 0,
 	items: [],
 	height: 0,
 	replyTop: 0,
@@ -165,19 +164,12 @@ function layoutQuestion() {
 	const body = model.body || "Amp is waiting for your answer.";
 	const cut = body.indexOf("\n");
 	let y = addText(items, 6, cut < 0 ? body : body.slice(0, cut), font18b, TEXT);
-	if (cut >= 0) y = addText(items, y + 2, body.slice(cut + 1), font18, TEXT);
-	if (!model.answerable) {
-		y = addText(items, y + 6, "Answer this in Amp on your phone.", font14, MUTED);
-	} else if (!model.choices.length) {
-		y = addText(items, y + 6, "Hold SELECT to dictate your answer.", font14, MUTED);
+	y = addText(items, y + 2, "Answer this in Amp on your phone.", font14b, ORANGE);
+	if (cut >= 0) y = addText(items, y + 4, body.slice(cut + 1), font18, TEXT);
+	// Choices are listed, not offered as buttons: they can only be picked in Amp.
+	if (model.choices.length) {
+		y = addText(items, y + 6, "Choices: " + model.choices.join(" \u00b7 "), font18, MUTED);
 	}
-	y += 8;
-	model.choices.forEach((choice, i) => {
-		const lines = clipLines(wrap(choice, font18b, CW - 2 * PAD - 16), 2, font18b, CW - 2 * PAD - 16);
-		const h = lines.length * font18b.height + 12;
-		items.push({ row: i, y, h, lines });
-		y += h + 6;
-	});
 	return finish(items, y);
 }
 
@@ -200,7 +192,6 @@ function relayout(resetScroll) {
 	if (view() === "question") layoutQuestion();
 	else layoutConversation();
 	if (resetScroll) {
-		ui.sel = 0;
 		// Show the start of a new reply; what you sent stays one scroll up when it doesn't fit.
 		ui.scroll = view() === "conversation" && ui.height > VIEW_H ? ui.replyTop : 0;
 	}
@@ -261,20 +252,8 @@ function drawContent() {
 	const top = HEADER - ui.scroll;
 	for (const item of ui.items) {
 		const y = top + item.y;
-		if (item.row === undefined) {
-			if (y + item.font.height < HEADER || y > H) continue;
-			render.drawText(item.text, item.font, item.color, item.x, y);
-			continue;
-		}
-		if (y + item.h < HEADER || y > H) continue;
-		const selected = model.answerable && item.row === ui.sel;
-		if (selected) render.drawRoundRect(PAD - 2, y, CW - 2 * PAD + 4, item.h, ORANGE, 6);
-		else render.frameRoundRect(PAD - 2, y, CW - 2 * PAD + 4, item.h, model.answerable ? LINE : c(0xaaaaaa), 6);
-		let ty = y + 6;
-		for (const line of item.lines) {
-			render.drawText(line, font18b, selected ? WHITE : model.answerable ? TEXT : MUTED, PAD + 6, ty);
-			ty += font18b.height;
-		}
+		if (y + item.font.height < HEADER || y > H) continue;
+		render.drawText(item.text, item.font, item.color, item.x, y);
 	}
 	// Where you are in a long reply.
 	if (ui.height > VIEW_H) {
@@ -328,11 +307,8 @@ function draw() {
 	} else {
 		drawContent(); // first, so text scrolled under the header is covered by it
 		drawHeader();
-		const canUp = ui.scroll > 0 || (view() === "question" && ui.sel > 0 && model.answerable);
-		const canDown = ui.scroll < maxScroll() || (view() === "question" && ui.sel < model.choices.length - 1 && model.answerable);
-		let select = connected && !PENDING[model.state] ? "mic" : null;
-		if (view() === "question") select = model.answerable && model.choices.length ? "check" : model.answerable ? "mic" : null;
-		drawActionBar(canUp ? "up" : null, select, canDown ? "down" : null);
+		const select = connected && !PENDING[model.state] && view() !== "question" ? "mic" : null;
+		drawActionBar(ui.scroll > 0 ? "up" : null, select, ui.scroll < maxScroll() ? "down" : null);
 		drawToast();
 	}
 	render.end();
@@ -370,7 +346,7 @@ let askedForState = false; // one "hello" until the phone answers
 let queued = null; // a command waiting for the channel to open; only the latest is kept
 
 const message = new Message({
-	keys: ["CMD", "TEXT", "STATE", "SENT", "AGE", "CHOICES", "ANSWERABLE", "REV", "PART", "PARTS", "BODY", "TOAST"],
+	keys: ["CMD", "TEXT", "STATE", "SENT", "AGE", "CHOICES", "REV", "PART", "PARTS", "BODY", "TOAST"],
 	onReadable() {
 		markLinked();
 		try {
@@ -434,7 +410,6 @@ function receive(msg) {
 				sent: msg.get("SENT") || "",
 				age: msg.get("AGE") || 0,
 				choices: (msg.get("CHOICES") || "").split("\n").filter(Boolean),
-				answerable: !!msg.get("ANSWERABLE"),
 			},
 		};
 	} else if (msg.has("BODY") && incoming && msg.get("REV") === incoming.rev) {
@@ -456,13 +431,12 @@ function apply(meta, body) {
 	model.sent = meta.sent;
 	model.body = body;
 	model.choices = meta.choices;
-	model.answerable = meta.answerable;
 	if (PENDING[meta.state]) model.since = Date.now() - meta.age * 1000;
 	fresh = true;
 	if (!changed) return;
 	localStorage.setItem("view", JSON.stringify({
 		state: model.state,
-		sent: model.sent, body: model.body, choices: model.choices, answerable: model.answerable,
+		sent: model.sent, body: model.body, choices: model.choices,
 	}));
 	// Feel it when Amp finishes something you were waiting for, not on every launch.
 	if (PENDING[before] && !PENDING[model.state]) {
@@ -530,34 +504,9 @@ function scrollBy(dy) {
 
 const STEP = VIEW_H - font18.height * 2;
 
-function rowItem(i) {
-	return ui.items.find((item) => item.row === i);
-}
-
-function ensureVisible(item) {
-	if (item.y + item.h > ui.scroll + VIEW_H) ui.scroll = item.y + item.h - VIEW_H + 6;
-	if (item.y < ui.scroll) ui.scroll = item.y - 6;
-	clampScroll();
-}
-
 function move(dir) {
 	if (ui.confirm || view() === "card") return;
-	if (view() !== "question" || !model.answerable || !model.choices.length) return scrollBy(dir * STEP);
-	const row = rowItem(ui.sel);
-	const visible = row.y >= ui.scroll && row.y + row.h <= ui.scroll + VIEW_H;
-	const next = ui.sel + dir;
-	if (visible && next >= 0 && next < model.choices.length) {
-		ui.sel = next;
-		ensureVisible(rowItem(next));
-		draw();
-	} else if (!visible && dir > 0) {
-		// Read the rest of the question before moving down the choices.
-		ui.scroll = Math.min(ui.scroll + STEP, row.y + row.h - VIEW_H + 6);
-		clampScroll();
-		draw();
-	} else {
-		scrollBy(dir * STEP);
-	}
+	scrollBy(dir * STEP);
 }
 
 function select(long) {
@@ -568,14 +517,7 @@ function select(long) {
 	}
 	if (model.state === "no_token") return;
 	if (model.state === "denied") return dictate("send");
-	if (view() === "question") {
-		if (!model.answerable) return toast("Answer this in Amp on your phone.");
-		if (long || !model.choices.length) return dictate("send");
-		const choice = model.choices[ui.sel];
-		return confirm("Send \u201c" + choice + "\u201d?", "Amp gets this as your answer.", () => {
-			write(new Map([["CMD", "answer"], ["TEXT", choice]]));
-		});
-	}
+	if (view() === "question") return toast("Answer this in Amp on your phone.");
 	if (PENDING[model.state]) return toast("Amp is still working. Wait for its reply first.");
 	if (long) {
 		return confirm("New conversation?", "Your next message starts a fresh conversation with Amp.",
