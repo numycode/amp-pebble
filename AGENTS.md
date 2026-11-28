@@ -63,7 +63,12 @@ Pebble also publishes agent help: `pebble new-project --ai --alloy <name>` write
 | `tools/call` results carry the object twice: `result.structuredContent`, and a JSON string in `result.content[0].text`. Prefer `structuredContent`. | RAN |
 | Tool guidance: poll `read_reply` while `queued`/`working`; "retry reads, not sends"; when `waiting_for_user` and `answerableBySend` is true, answer with `send`. The tool is annotated `destructiveHint: true`. | RAN (schema) |
 | A trivial `send` with an account that had no usable credits returned `status: "failed"` with an `error` string, after about 14 s. Owner decision: billing and plan setup are the user's business, not this project's. Just show Puck's `error` text when `status` is `failed`; do not build credit or plan logic. | RAN |
-| How long a successful `send` blocks, and what a `working` response looks like. | OPEN |
+| A trivial successful `send` (\"Reply with the word pong.\", `newConversation: true`) blocked 7.9 s and 8.7 s (two runs) and came back already `status: \"replied\"` with `reply: \"pong\"`, so no polling was needed. Result keys: `conversationID`, `url`, `replyHandle`, `status`, `reply` (no `error`, no `question`). Plain JSON (`application/json`), not SSE. 2026-11-28. | RAN |
+| `conversationID` is an Amp thread ID (`T-...`) and `url` is `https://ampcode.com/threads/<id>`. `replyHandle` looks like `v1:<thread id>:<message id>`; treat it as opaque. | RAN |
+| `read_reply` with a handle returns the same object for that message (about 260 ms). Without a handle it returns the **most recent** conversation's latest reply, not necessarily ours. So always pass the stored handle. | RAN |
+| `waiting_for_user`: a `send` asking Puck to ask Red or Blue blocked 8.1 s and returned `status: \"waiting_for_user\"`, `reply: null`, `question: { title: \"Red or Blue?\", message: null, choices: [\"Red\", \"Blue\"], answerableBySend: true }`. `read_reply` with the handle returns the same object (432 ms), so the source can show the question. `question.message` can be null. The answer path (`send` of a choice) is not run yet. 2026-11-28. | RAN |
+| A web-search prompt still replied inline: `send` blocked 18.3 s and returned `replied`. Short tasks finish inside the blocking `send`. | RAN |
+| What `working` and `queued` look like, and how long `send` blocks before returning `working` on a long task. Not seen in 4 sends (7.9 to 18.3 s, all inline). | OPEN |
 | Amp offers a narrower credential than a full account access token (for example a service account API key usable on `/mcp`). | OPEN |
 
 ### Pebble platform
@@ -119,6 +124,10 @@ Each finished step updates the ledger: change OPEN to RAN with the evidence.
 2. Emulator plugin probe: RAN. Plugins run in the pebble tool's emulator.
 3. Hello plugin: RAN in the emulator (echo action + `amp/hello` source, own uuid, from Alloy through PKJS).
 4. Network probe: RAN in the emulator. Without a token: HTTP 401. With the owner's token read from `Pebble.secureStorage`: HTTP 200, `Puck` 1.0.0, protocol `2025-06-18`, 218 ms. The token did not appear in logs. The `Internet` permission prompt can only be checked on the phone (step 6).
+
+### Step 5 progress (2026-11-28)
+
+Puck flow: partly RAN, from a scratch Python script in the orb (token from the environment, never printed). The plugin's `fetch` path itself was already proven in step 4. A script bug sent the test message twice (two new conversations, both replied \"pong\"). Scratch code that sends is now kept apart from code that only reads. Then, with approval, two more sends (one each): a web-search prompt (replied inline after 18.3 s) and a Red/Blue question (`waiting_for_user`, shape recorded; left unanswered). `working` and `queued` are still OPEN.
 
 ## Build and emulator commands (orb or dev machine shell)
 
