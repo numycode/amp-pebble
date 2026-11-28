@@ -123,7 +123,7 @@ Keep this light. It is a checklist, not a gate. Items 1 to 4 are quick and worth
 3. **Hello plugin.** Build the smallest plugin with one action and one source. Prove an Alloy app can call it through PKJS (`Pebble.invokeAction`, `Pebble.subscribeToSource`) with the plugin's own uuid.
 4. **Network probe.** Make the plugin call `https://ampcode.com/mcp` `initialize` with a test token the owner supplies via a secure path (see rules). Confirm `fetch` works inside the plugin runtime and the `Internet` permission prompt behaves as documented.
 5. **Puck flow.** Run `send`, then `read_reply`, with a trivial message. Record real timings and the `working`, `queued` and `waiting_for_user` shapes. The owner has a Puck-capable account.
-6. **Device check.** The watch is here and paired to the owner's iPhone. Once the emulator flow works, install the pbw on the real watch and test end to end: settings page, token entry, `fetch` to `ampcode.com`, `send_to_agent` from the Alloy app and from Index, replies, and a `waiting_for_user` question. If something cannot be checked, say so, leave it OPEN, and move on.
+6. **Device check.** The watch is here and paired to the owner's iPhone. Once the emulator flow works, install the pbw on the real watch and test end to end: settings page, token entry, `fetch` to `ampcode.com`, `send_to_agent` from the Alloy app and from Index, replies, and a `waiting_for_user` question. Owner decision (2026-11-28): keep the watch's choice buttons and retest answering a question here. The emulator round trip showed `send` of a choice did not reach Puck while its `ask_user_choice` dialog was open; check whether the answer lands, is queued, or is dropped, and decide then whether questions fall back to "Answer in Amp". If something cannot be checked, say so, leave it OPEN, and move on.
 7. **Credential scope (lower priority).** Research whether Amp offers a narrower token (service account keys, scoped access tokens). Report options, with sources. Do not create credentials without approval.
 
 Each finished step updates the ledger: change OPEN to RAN with the evidence.
@@ -150,6 +150,16 @@ The Alloy watch UI is built and every state was rendered in the emulator by seed
 ### Round trip (2026-11-28)
 
 Two real sends from the watch UI, as approved. Send 1 (dictated, asked for an Approve/Reject question): the plugin had `waiting_for_user` within 7.6 s, but the watch stayed on \"Sending\" over a grey screen: the update arrived while the dictation screen still covered the app (fixed, see the ledger). After a reinstall the real question showed, DOWN, SELECT, the confirm dialog, SELECT. Send 2 (`answer` \"Reject\"): delivered to the watch fine, but Puck did not take the answer (see the Puck ledger); the question is still open in the Amp thread.
+
+### Step 5 security review (2026-11-28)
+
+Checked in code and in the built pbw, no sends:
+- Token: only in `Pebble.secureStorage`. Not in `localStorage`, responses, logs, the pbw or the waf lock files (byte search with the real token). The plugin and settings page log nothing; PKJS logs only states and error codes.
+- Network: `Internet` declares `ampcode.com` only. The settings page loads nothing external (no `src`, `href` or `url()`).
+- Puck text: stored and drawn as text. No `eval`, `innerHTML` or links built from it; PKJS strips Markdown for display only.
+- Input limits added: `send_to_agent` refuses messages over 4000 characters (the schema's limit, which the host may not enforce), and settings refuses a token with spaces or non-ASCII before contacting Amp. Tests for both (15 pass; each fails with its check removed).
+- Permissions: `SendToAmp` is `write` because SDK 4.44 rejects `dangerous`. Whether the phone asks for `SendToAmp` and `InvokeAction` on install, and whether our own app must declare its own plugin's permissions, is OPEN until step 6.
+- Still DRAFT for the owner: permission label, the three `reason` strings, the account-wide token warning.
 
 ## Build and emulator commands (orb or dev machine shell)
 

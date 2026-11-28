@@ -175,3 +175,19 @@ test('settings saves a token only after Amp accepts it, and never echoes it', as
   assert.strictEqual(puck.calls.every((c) => c.method === 'initialize'), true);
   for (const out of [rejected, saved, JSON.stringify(s.local)]) assert.doesNotMatch(JSON.stringify(out), /sgamp_/);
 });
+
+test('send_to_agent refuses an overlong message without calling Puck', async () => {
+  const s = storage();
+  const puck = fakePuck(() => { throw new Error('must not fetch'); });
+  const ok = await host(s, puck).action('send_to_agent', { message: 'x'.repeat(4001) });
+  assert.strictEqual(ok.code, 'INVALID_ARGS');
+  assert.strictEqual(puck.calls.length, 0);
+});
+
+test('settings refuses a token with inner whitespace before contacting Amp', async () => {
+  const s = storage(null);
+  const puck = fakePuck(() => { throw new Error('must not fetch'); });
+  const out = await host(s, puck).config({ type: 'saveToken', token: 'sgamp_abc\ndef' });
+  assert.deepStrictEqual([out.ok, s.secure.ampToken, puck.calls.length], [false, undefined, 0]);
+  assert.doesNotMatch(JSON.stringify(out), /sgamp_/);
+});

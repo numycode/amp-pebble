@@ -13,6 +13,7 @@ var SEND_DEADLINE_MS = 12000;
 var READ_DEADLINE_MS = 10000;
 // A send whose reply never showed up becomes "unknown" after this long.
 var PENDING_LIMIT_MS = 15 * 60 * 1000;
+var MAX_MESSAGE = 4000; // as send_to_agent's schema says; the host may not enforce it
 var MAX_TEXT = 1500; // longest reply, question or error text a source or action returns
 var PENDING = { sending: true, queued: true, working: true };
 
@@ -198,6 +199,9 @@ async function send(message, newConversation, respond) {
 async function sendToAgent(args, respond) {
   var message = typeof args.message === 'string' ? args.message.trim() : '';
   if (!message) return respond.error('INVALID_ARGS', 'message is empty.');
+  if (message.length > MAX_MESSAGE) {
+    return respond.error('INVALID_ARGS', 'message is longer than ' + MAX_MESSAGE + ' characters.');
+  }
   var chat = args.chat_id;
   if (chat !== undefined && chat !== null && chat !== '' && chat !== 'new') {
     return respond.error('INVALID_ARGS', 'Only the current conversation, or "new", is supported.');
@@ -334,6 +338,11 @@ Pebble.registerConfigHandler(async function (message, respond) {
   } else if (type === 'saveToken') {
     var token = String(message.token || '').trim();
     if (!token) return respond({ ok: false, configured: false, error: 'Paste a token first.' });
+    // Goes into an HTTP header: printable ASCII only, no spaces or line breaks.
+    if (!/^[\x21-\x7e]+$/.test(token)) {
+      return respond({ ok: false, configured: !!(await Pebble.secureStorage.getItem(TOKEN_KEY)),
+        error: 'That does not look like an Amp token. Copy it again, without spaces.' });
+    }
     var check = await checkToken(token);
     if (!check.ok) {
       return respond({ ok: false, configured: !!(await Pebble.secureStorage.getItem(TOKEN_KEY)), error: check.error });
