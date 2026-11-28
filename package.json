@@ -5,6 +5,9 @@
   "keywords": ["pebble-app"],
   "private": true,
   "dependencies": {},
+  "scripts": {
+    "test": "node --test test/"
+  },
   "pebble": {
     "displayName": "Amp (dev)",
     "uuid": "ca09a474-73e1-4b70-81b5-bdf26e63bd74",
@@ -19,44 +22,100 @@
     "resources": {
       "media": []
     },
+    "configPage": "src/config.html",
     "usesPermissions": [
       {
         "name": "Internet",
         "parameters": { "domains": ["ampcode.com"] },
         "reason": "DRAFT (owner to word): To send your messages to Amp and read its replies",
         "required": true
+      },
+      {
+        "name": "SendToAmp",
+        "plugin": "ca09a474-73e1-4b70-81b5-bdf26e63bd74",
+        "reason": "DRAFT (owner to word): So the watch app can send what you dictate to Amp",
+        "required": true
+      },
+      {
+        "name": "InvokeAction",
+        "plugin": "ca09a474-73e1-4b70-81b5-bdf26e63bd74",
+        "reason": "DRAFT (owner to word): So the watch app can send what you dictate to Amp",
+        "required": true
       }
     ],
     "plugin": {
-      "description": "Hello-world probe: echoes text back and serves a status line.",
+      "description": "Sends a message to the user's Amp Puck conversation (ampcode.com) and shows Puck's reply or question. The user sets their Amp token in settings.",
       "script": "src/plugin/index.js",
+      "definesPermissions": [
+        { "name": "SendToAmp", "label": "DRAFT (owner to word): Send messages to Amp", "kind": "write" }
+      ],
       "sources": [
         {
-          "category": "amp",
-          "items": ["hello"],
+          "category": "agent",
+          "items": ["configured"],
           "properties": {
-            "status": ["shortText", "longText"]
+            "name": ["shortText"],
+            "configured": ["boolean", "shortText"]
           },
           "supportsMultiple": false,
           "suggestedRefreshIntervalSec": 60
+        },
+        {
+          "category": "amp",
+          "items": ["puck"],
+          "properties": {
+            "name": ["shortText"],
+            "status": ["shortText", "longText"],
+            "sent": ["longText"],
+            "reply": ["shortText", "longText"],
+            "error": ["longText"],
+            "question": ["longText"],
+            "choices": ["longText"],
+            "answerable": ["boolean"],
+            "url": ["longText"],
+            "updated": ["timestamp"]
+          },
+          "supportsMultiple": false,
+          "suggestedRefreshIntervalSec": 5
         }
       ],
       "actions": [
         {
-          "name": "echo",
-          "description": "Echo the given text back. Test action.",
+          "name": "send_to_agent",
+          "description": "Send a message to the user's current Amp Puck conversation. Puck can start agents, so send only what the user asked to send. Returns Puck's reply or question when it comes back within a few seconds; otherwise the reply appears later in amp/puck. Never retry automatically: a retry can deliver the message twice.",
           "parameters": {
             "type": "object",
-            "properties": { "text": { "type": "string" } },
-            "required": ["text"],
+            "properties": {
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000,
+                "description": "What to tell Amp, without the \"tell Amp\" instruction itself."
+              },
+              "chat_id": {
+                "type": ["string", "null"],
+                "description": "Omit to use the current conversation. \"new\" starts a new conversation; use it only when the user asks for one."
+              }
+            },
+            "required": ["message"],
             "additionalProperties": false
           },
-          "targets": ["amp/hello"]
+          "targets": ["amp/puck"],
+          "callerPermissions": ["SendToAmp"]
         },
         {
-          "name": "probe_mcp",
-          "description": "Step 0 probe: call initialize on https://ampcode.com/mcp and report the HTTP status and server info. Sends no message to Puck.",
-          "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+          "name": "answer",
+          "description": "Answer the question Amp Puck is waiting on (amp/puck question) with one of its choices. Use only the choice the user picked.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "choice": { "type": "string", "description": "One of the choices in amp/puck." }
+            },
+            "required": ["choice"],
+            "additionalProperties": false
+          },
+          "targets": ["amp/puck"],
+          "callerPermissions": ["SendToAmp"]
         }
       ]
     }

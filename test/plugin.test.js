@@ -1,0 +1,177 @@
+// Runs src/plugin/index.js against a fake Pebble host and a fake Puck, so the send and poll
+// logic is checked without sending real messages. Run with: node --test test/
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const SCRIPT = fs.readFileSync(path.join(__dirname, '../src/plugin/index.js'), 'utf8');
+const TOKEN = 'sgamp_test_token_value';
+
+// A fresh plugin session over shared storage, as the host starts one per request.
+function host(storage, puck) {
+  const handlers = {};
+  const calls = puck.calls;
+  const sandbox = {
+    console: { log() {} },
+    setTimeout, clearTimeout, Promise, JSON, Date, Math, String,
+    localStorage: {
+      getItem: (k) => (k in storage.local ? storage.local[k] : null),
+      setItem: (k, v) => { storage.local[k] = String(v); },
+    },
+    fetch: async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      calls.push({ url, auth: opts.headers.Authorization, method: body.method, args: body.params.arguments });
+      return puck.respond(body);
+    },
+    Pebble: {
+      secureStorage: {
+        getItem: async (k) => (k in storage.secure ? storage.secure[k] : null),
+        setItem: async (k, v) => { storage.secure[k] = v; },
+        removeItem: async (k) => { delete storage.secure[k]; },
+      },
+      refreshSources() {},
+      registerSourceHandler: (fn) => { handlers.source = fn; },
+      registerActionHandler: (fn) => { handlers.action = fn; },
+      registerConfigHandler: (fn) => { handlers.config = fn; },
+    },
+  };
+  vm.runInNewContext(SCRIPT, sandbox);
+  const run = (kind, request) => new Promise((resolve) => {
+    const respond = kind === 'config' ? resolve : {
+      ok: (r) => resolve({ ok: true, ...r }),
+      data: (d) => resolve({ data: d }),
+      error: (code, message) => resolve({ ok: false, code, message }),
+    };
+    handlers[kind](request, respond);
+  });
+  return {
+    action: (action, args) => run('action', { action, args }),
+    source: (category, item) => run('source', { category, item }),
+    config: (message) => run('config', message),
+  };
+}
+
+function jsonResponse(status, obj) {
+  return { ok: status >= 200 && status < 300, status, headers: { get: () => 'application/json' },
+    text: async () => JSON.stringify(obj) };
+}
+
+function puckResult(sc) {
+  return jsonResponse(200, { jsonrpc: '2.0', id: 1, result: { structuredContent: sc, content: [{ type: 'text', text: JSON.stringify(sc) }] } });
+}
+
+function fakePuck(respond) {
+  return { calls: [], respond };
+}
+
+function storage(token = TOKEN) {
+  return { local: {}, secure: token ? { ampToken: token } : {} };
+}
+
+const status = (env) => env.data.instances[0].properties.status.longText.text;
+const reply = (env) => env.data.instances[0].properties.reply && env.data.instances[0].properties.reply.longText.text;
+
+test('an inline reply comes back in the send_to_agent result', async () => {
+  const s = storage();
+  const puck = fakePuck(() => puckResult({ status: 'replied', reply: 'pong', replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' }));
+  const result = await host(s, puck).action('send_to_agent', { message: 'ping' });
+  assert.deepStrictEqual([result.ok, result.text], [true, 'pong']);
+  assert.strictEqual(puck.calls[0].args.action, 'send');
+  assert.strictEqual(puck.calls[0].args.params.newConversation, undefined);
+  assert.strictEqual(reply(await host(s, puck).source('amp', 'puck')), 'pong');
+});
+
+test('a failed send is reported and never retried', async () => {
+  const s = storage();
+  const puck = fakePuck(() => { throw new TypeError('network down'); });
+  const result = await host(s, puck).action('send_to_agent', { message: 'ping' });
+  assert.strictEqual(result.ok, false);
+  assert.match(result.message, /check Amp before sending again/);
+  assert.strictEqual(puck.calls.length, 1);
+  // Reading the source afterwards must not send it again either.
+  await host(s, puck).source('amp', 'puck');
+  assert.strictEqual(puck.calls.filter((c) => c.args && c.args.action === 'send').length, 1);
+  assert.strictEqual(JSON.parse(s.local.puck).status, 'unknown');
+});
+
+test('Puck "failed" shows its error text as is', async () => {
+  const s = storage();
+  const puck = fakePuck(() => puckResult({ status: 'failed', reply: null, error: 'Out of credits.', replyHandle: 'v1:T-1:M-1' }));
+  const result = await host(s, puck).action('send_to_agent', { message: 'ping' });
+  assert.deepStrictEqual([result.ok, result.message], [false, 'Out of credits.']);
+});
+
+test('a working send is polled with its handle until it replies', async () => {
+  const s = storage();
+  let reads = 0;
+  const puck = fakePuck((body) => {
+    if (body.params.arguments.action === 'send') return puckResult({ status: 'working', reply: null, replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' });
+    reads += 1;
+    return puckResult(reads < 2 ? { status: 'working', reply: null, replyHandle: 'v1:T-1:M-1' }
+      : { status: 'replied', reply: 'done', replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' });
+  });
+  const sent = await host(s, puck).action('send_to_agent', { message: 'long task' });
+  assert.match(sent.text, /working/);
+  assert.strictEqual(status(await host(s, puck).source('amp', 'puck')), 'Amp is working');
+  assert.strictEqual(reply(await host(s, puck).source('amp', 'puck')), 'done');
+  const readCalls = puck.calls.filter((c) => c.args.action === 'read_reply');
+  assert.deepStrictEqual(readCalls.map((c) => c.args.params.replyHandle), ['v1:T-1:M-1', 'v1:T-1:M-1']);
+});
+
+test('a send cut off before its handle arrived does not adopt another conversation', async () => {
+  const s = storage();
+  // State as left by a send torn down mid-request, in a new conversation.
+  s.local.puck = JSON.stringify({ status: 'sending', sentAt: Date.now(), newConversation: true,
+    prevHandle: 'v1:T-old:M-9', prevConversationID: 'T-old', conversationID: null });
+  let latest = { status: 'replied', reply: 'old reply', replyHandle: 'v1:T-old:M-9', conversationID: 'T-old' };
+  const puck = fakePuck(() => puckResult(latest));
+  assert.strictEqual(status(await host(s, puck).source('amp', 'puck')), 'Sent, waiting for Amp');
+  latest = { status: 'replied', reply: 'new reply', replyHandle: 'v1:T-new:M-1', conversationID: 'T-new' };
+  assert.strictEqual(reply(await host(s, puck).source('amp', 'puck')), 'new reply');
+});
+
+test('a question is served, and answer sends only one of its choices', async () => {
+  const s = storage();
+  const question = { title: 'Red or Blue?', message: null, choices: ['Red', 'Blue'], answerableBySend: true };
+  const puck = fakePuck((body) => puckResult(body.params.arguments.params.message === 'Red'
+    ? { status: 'replied', reply: 'Red it is', replyHandle: 'v1:T-1:M-2', conversationID: 'T-1' }
+    : { status: 'waiting_for_user', reply: null, question, replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' }));
+  const sent = await host(s, puck).action('send_to_agent', { message: 'ask me' });
+  assert.match(sent.text, /Red or Blue\? \(Red \/ Blue\)/);
+  const props = (await host(s, puck).source('amp', 'puck')).data.instances[0].properties;
+  assert.strictEqual(props.choices.longText.text, 'Red\nBlue');
+  assert.strictEqual(props.answerable.boolean.value, true);
+
+  const bad = await host(s, puck).action('answer', { choice: 'Green' });
+  assert.strictEqual(bad.code, 'INVALID_ARGS');
+  assert.strictEqual(puck.calls.length, 1);
+  const good = await host(s, puck).action('answer', { choice: 'Red' });
+  assert.strictEqual(good.text, 'Red it is');
+});
+
+test('without a token nothing is sent and agent/configured is false', async () => {
+  const s = storage(null);
+  const puck = fakePuck(() => { throw new Error('must not fetch'); });
+  const result = await host(s, puck).action('send_to_agent', { message: 'ping' });
+  assert.strictEqual(result.code, 'AUTH_REQUIRED');
+  const conf = await host(s, puck).source('agent', 'configured');
+  assert.strictEqual(conf.data.instances[0].properties.configured.boolean.value, false);
+  assert.strictEqual(puck.calls.length, 0);
+});
+
+test('settings saves a token only after Amp accepts it, and never echoes it', async () => {
+  const s = storage(null);
+  let accept = false;
+  const puck = fakePuck(() => (accept
+    ? jsonResponse(200, { jsonrpc: '2.0', id: 1, result: { serverInfo: { name: 'Puck' } } })
+    : jsonResponse(401, {})));
+  const rejected = await host(s, puck).config({ type: 'saveToken', token: TOKEN });
+  assert.deepStrictEqual([rejected.ok, s.secure.ampToken], [false, undefined]);
+  accept = true;
+  const saved = await host(s, puck).config({ type: 'saveToken', token: '  ' + TOKEN + '\n' });
+  assert.deepStrictEqual([saved.ok, s.secure.ampToken], [true, TOKEN]);
+  assert.strictEqual(puck.calls.every((c) => c.method === 'initialize'), true);
+  for (const out of [rejected, saved, JSON.stringify(s.local)]) assert.doesNotMatch(JSON.stringify(out), /sgamp_/);
+});

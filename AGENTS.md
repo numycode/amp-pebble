@@ -92,6 +92,10 @@ Pebble also publishes agent help: `pebble new-project --ai --alloy <name>` write
 | Plugin sources and actions run in the emulator. pypkjs 3.1.0 has a plugin host whose JS is "a verbatim copy of the phone app's" PluginHostJs. `plugin-test` built, installed and showed live tiles on emery. Our own pbw: an Alloy button sends an app message, PKJS calls `Pebble.invokeAction({ plugin: <own uuid>, action: "echo" })`, gets `{ ok: true, text: "echo: hi 1", refreshed: ["amp/hello"] }`, and the `Pebble.subscribeToSource({ plugin: <own uuid> })` subscription re-reads straight away. `Pebble.oauth.authorize` also works in the emulator (DOCS, not used here). | RAN (emulator) |
 | Two `Pebble.sendAppMessage` calls in a row collide (the second one is lost) unless they are queued. PKJS now sends one at a time. | RAN (emulator) |
 | App message frames carry roughly 450 bytes. | DOCS (community write-up) |
+| **`dangerous` is not accepted as a plugin permission kind** by SDK 4.44 or pypkjs 3.1.0: the build's `validate_plugin` (`PLUGIN_PERMISSION_KINDS = (\"exfiltrating\", \"read\", \"write\")`) fails the build, and pypkjs `manifest.py` lists the same three. The plugin guide documents `dangerous` (since 1.16.0.4). So `SendToAmp` uses `write` for now. | RAN (source read) |
+| Timeouts in the emulator (pypkjs source): `invokeAction` defaults to 15 s (`timeoutMs` up to 60 s), and a plugin request is cut off after 20 s. The phone's limits are not documented. The plugin answers a send after 12 s at most; if Puck hasn't replied by then, `amp/puck` picks up the reply later. | RAN (source read) |
+| `suggestedRefreshIntervalSec: 5` is honored in the emulator: `amp/puck` was re-read about every 5 s while PKJS was subscribed. | RAN (emulator) |
+| Settings page (`configPage`) to plugin messages are not logged by pypkjs, so the token sent from the page to the plugin does not reach `pebble logs`. Opening the page headless in the orb is not tried yet. | RAN (source read) |
 | The Pebble app can connect to a PebbleOS emulator over TCP. It needs PebbleOS built from source (`pbl qemu`, port 12344). On iOS it works only in the iOS Simulator with the app built from source (`xcrun simctl launch booted coredevices.coreapp -qemu 127.0.0.1:12344`), not on an iPhone. On Android it works through `adb reverse` plus a broadcast ([testing with the mobile app](https://developer.repebble.com/guides/tools-and-resources/testing-with-the-mobile-app.md)). Not needed for now: pypkjs already runs plugins. Use the real watch and iPhone for permission checks. | DOCS (not pursued) |
 
 ### Index (Pebble's assistant) conventions
@@ -129,6 +133,10 @@ Each finished step updates the ledger: change OPEN to RAN with the evidence.
 
 Puck flow: partly RAN, from a scratch Python script in the orb (token from the environment, never printed). The plugin's `fetch` path itself was already proven in step 4. A script bug sent the test message twice (two new conversations, both replied \"pong\"). Scratch code that sends is now kept apart from code that only reads. Then, with approval, two more sends (one each): a web-search prompt (replied inline after 18.3 s) and a Red/Blue question (`waiting_for_user`, shape recorded; left unanswered). `working` and `queued` are still OPEN.
 
+### Step 3 progress (2026-11-28)
+
+Plugin built to the design: `send_to_agent` (sends once, never retried, returns an inline reply or question), `answer` (only one of Puck's choices, only when `answerableBySend`), `agent/configured`, `amp/puck` (polls `read_reply` with the stored handle only while `sending`/`queued`/`working`), and a settings page that checks a token with `initialize` before saving it to `secureStorage`. `npm test` (Node, fake Puck, no network) covers inline replies, no-retry, `failed` text, polling by handle, not adopting another conversation, questions and answers, no token, and token save. Emulator: build, install and the idle `amp/puck` read work. A real send through the plugin is not run yet.
+
 ## Build and emulator commands (orb or dev machine shell)
 
 Copied from the `pebble new-project --ai --alloy` template and adjusted. Add `--vnc` to every emulator command when there is no display (always in the orb).
@@ -141,6 +149,7 @@ pebble emu-button click select --emulator emery --vnc
 pebble screenshot --no-open --emulator emery --vnc out.png
 pebble transcribe "hello"                          # fake dictation result
 pebble kill && pebble wipe                         # emulator in a strange state
+node --test test/                                  # plugin logic against a fake Puck; no network
 AMP_PUCK_TOKEN=... python3 -I tools/seed-emulator-token.py   # emulator only; never prints the token
 ```
 

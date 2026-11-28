@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amp settings</title>
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; margin: 0; padding: 16px; color: #111; background: #fff; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .warn { border-left: 4px solid #c60; background: #fff4e5; padding: 8px 12px; margin: 12px 0; }
+  label { display: block; font-weight: 600; margin: 16px 0 6px; }
+  input { width: 100%; box-sizing: border-box; font: inherit; padding: 10px; border: 1px solid #999; border-radius: 6px; }
+  button { font: inherit; padding: 10px 14px; margin: 10px 8px 0 0; border-radius: 6px; border: 1px solid #333; background: #111; color: #fff; }
+  button.secondary { background: #fff; color: #111; }
+  button:disabled { opacity: 0.5; }
+  #status { margin-top: 14px; min-height: 1.4em; }
+  .error { color: #b00; }
+</style>
+</head>
+<body>
+<h1>Amp</h1>
+<p id="state">Checking…</p>
+
+<!-- DRAFT (owner to word): the account-wide token warning. The brief requires it to say plainly
+     that the token gives full access to the user's Amp account. -->
+<div class="warn" id="warning">DRAFT (owner to word): account-wide token warning.</div>
+
+<label for="token">Amp access token</label>
+<input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+<button id="save" disabled>Check and save</button>
+<button id="remove" class="secondary" disabled>Remove token</button>
+<div id="status"></div>
+
+<script>
+  // The token goes straight to the plugin, which checks it and keeps it in Pebble.secureStorage.
+  // This page never stores, logs or shows it.
+  var tokenInput = document.getElementById('token');
+  var saveButton = document.getElementById('save');
+  var removeButton = document.getElementById('remove');
+
+  function show(reply) {
+    document.getElementById('state').textContent = reply.configured ? 'A token is saved.' : 'No token saved yet.';
+    removeButton.disabled = !reply.configured;
+    var status = document.getElementById('status');
+    status.className = reply.error ? 'error' : '';
+    status.textContent = reply.error || (reply.ok ? 'Saved.' : '');
+  }
+
+  async function ask(message) {
+    saveButton.disabled = removeButton.disabled = true;
+    try {
+      show(await Pebble.sendMessage('plugin', message));
+    } catch (e) {
+      show({ error: 'The plugin did not answer. Close and reopen settings.' });
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
+  saveButton.addEventListener('click', function () {
+    var token = tokenInput.value;
+    tokenInput.value = '';
+    ask({ type: 'saveToken', token: token });
+  });
+  removeButton.addEventListener('click', function () { ask({ type: 'removeToken' }); });
+
+  Pebble.addEventListener('ready', function (e) {
+    if (e.target === 'plugin') ask({ type: 'status' });
+  });
+</script>
+</body>
+</html>
