@@ -68,6 +68,7 @@ Pebble also publishes agent help: `pebble new-project --ai --alloy <name>` write
 | `read_reply` with a handle returns the same object for that message (about 260 ms). Without a handle it returns the **most recent** conversation's latest reply, not necessarily ours. So always pass the stored handle. | RAN |
 | `waiting_for_user`: a `send` asking Puck to ask Red or Blue blocked 8.1 s and returned `status: \"waiting_for_user\"`, `reply: null`, `question: { title: \"Red or Blue?\", message: null, choices: [\"Red\", \"Blue\"], answerableBySend: true }`. `read_reply` with the handle returns the same object (432 ms), so the source can show the question. `question.message` can be null. The answer path (`send` of a choice) is not run yet. 2026-11-28. | RAN |
 | A web-search prompt still replied inline: `send` blocked 18.3 s and returned `replied`. Short tasks finish inside the blocking `send`. | RAN |
+| **Answering a question with `send` did not reach Puck.** With `answerableBySend: true`, `send` of \"Reject\" returned `ok` in 1.3 s with `status: waiting_for_user`, the same question and a new handle. `read_reply` 2.5 min later: still the same open question. The Amp thread shows no \"Reject\" message: Puck asked through an `ask_user_choice` dialog that is still open (dialog created 19:58:09, when the answer was sent). Whether the message is queued behind the dialog or dropped is unknown. Do not rely on `answerableBySend` until this is understood. 2026-11-28. | RAN |
 | What `working` and `queued` look like, and how long `send` blocks before returning `working` on a long task. Not seen in 4 sends (7.9 to 18.3 s, all inline). | OPEN |
 | Amp offers a narrower credential than a full account access token (for example a service account API key usable on `/mcp`). | OPEN |
 
@@ -95,6 +96,7 @@ Pebble also publishes agent help: `pebble new-project --ai --alloy <name>` write
 | The default 32 kB Alloy JavaScript pool is too small for the watch UI (`fxAbort memory full` at start). `src/c/mdbl.c` now passes a `ModdableCreationRecord` (stack 6 kB, slots 32 kB, chunks 24 kB), as the Alloy reference describes. Re-check on the real watch. | RAN (emulator) |
 | The watch refuses app messages while the Alloy app is still starting, so the first state update can be lost. PKJS retries display-only messages up to 3 times, then resends on the next refresh. Sends to Puck are never retried. | RAN (emulator) |
 | `watch.connected.pebblekit` takes a while to turn false after the phone drops (the docs say 15 to 30 s). Until then SELECT still opens dictation, and the system shows its own error. | RAN (emulator) |
+| App messages that reach the Alloy app while the system dictation or confirm screen covers it are acknowledged (no NACK) but never reach `Message.onReadable`, so they are lost. The app now repaints on `didFocus` and asks PKJS for the full state (`hello`) whenever it regains focus. Checked with a temporary build whose plugin refused every send (no Puck calls). | RAN (emulator) |
 | The watch fonts render curly quotes, `•` and emoji (from the emoji font). | RAN (emulator) |
 | **`dangerous` is not accepted as a plugin permission kind** by SDK 4.44 or pypkjs 3.1.0: the build's `validate_plugin` (`PLUGIN_PERMISSION_KINDS = (\"exfiltrating\", \"read\", \"write\")`) fails the build, and pypkjs `manifest.py` lists the same three. The plugin guide documents `dangerous` (since 1.16.0.4). So `SendToAmp` uses `write` for now. | RAN (source read) |
 | Timeouts in the emulator (pypkjs source): `invokeAction` defaults to 15 s (`timeoutMs` up to 60 s), and a plugin request is cut off after 20 s. The phone's limits are not documented. The plugin answers a send after 12 s at most; if Puck hasn't replied by then, `amp/puck` picks up the reply later. | RAN (source read) |
@@ -144,6 +146,10 @@ Plugin built to the design: `send_to_agent` (sends once, never retried, returns 
 ### Step 4 progress (2026-11-28)
 
 The Alloy watch UI is built and every state was rendered in the emulator by seeding the plugin's `localStorage` (no sends): conversation (short and long replies, scrolling, Markdown cleaned up on the phone), working (progress sweep, elapsed time), question (choices, confirm dialog, BACK cancels), a question that has to be answered in Amp, failed, delivery unknown, idle, no token, permission denied (simulated: the emulator can't deny it), new conversation dialog, and phone disconnected. PKJS splits text into 320-byte parts and skips unchanged updates; `test/pkjs.test.js` covers that. Not yet run: a real send and answer through this UI, vibration (the emulator has no motor), and anything on the real watch.
+
+### Round trip (2026-11-28)
+
+Two real sends from the watch UI, as approved. Send 1 (dictated, asked for an Approve/Reject question): the plugin had `waiting_for_user` within 7.6 s, but the watch stayed on \"Sending\" over a grey screen: the update arrived while the dictation screen still covered the app (fixed, see the ledger). After a reinstall the real question showed, DOWN, SELECT, the confirm dialog, SELECT. Send 2 (`answer` \"Reject\"): delivered to the watch fine, but Puck did not take the answer (see the Puck ledger); the question is still open in the Amp thread.
 
 ## Build and emulator commands (orb or dev machine shell)
 

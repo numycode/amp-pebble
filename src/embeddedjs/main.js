@@ -362,23 +362,37 @@ function toast(text) {
 // ---------------------------------------------------------------- phone messages
 
 let writable = false;
+let askedForState = false; // one "hello" until the phone answers
 let queued = null; // a command waiting for the channel to open; only the latest is kept
 
 const message = new Message({
 	keys: ["CMD", "TEXT", "STATE", "SENT", "AGE", "CHOICES", "ANSWERABLE", "REV", "PART", "PARTS", "BODY", "TOAST"],
-	onReadable() { receive(this.read()); },
+	onReadable() {
+		try {
+			receive(this.read());
+		} catch (e) {
+			console.log("receive failed: " + e);
+		}
+	},
 	onWritable() {
 		writable = true;
 		if (queued) {
 			const cmd = queued;
 			queued = null;
 			write(cmd);
-		} else if (!fresh) {
-			write(new Map([["CMD", "hello"]]));
+		} else if (!fresh && !askedForState) {
+			askForState();
 		}
 	},
 	onSuspend() { writable = false; },
 });
+
+// The phone resends everything it has. Needed after the system dictation or confirm screen
+// covered the app: messages that arrive meanwhile are acknowledged but never reach onReadable.
+function askForState() {
+	askedForState = true;
+	write(new Map([["CMD", "hello"]]));
+}
 
 function write(map) {
 	if (!writable) {
@@ -421,6 +435,7 @@ function receive(msg) {
 
 function apply(meta, body) {
 	const before = model.state;
+	console.log("state " + before + " -> " + meta.state);
 	const changed = meta.state !== model.state || body !== model.body || meta.sent !== model.sent
 		|| meta.choices.join("\n") !== model.choices.join("\n");
 	model.state = meta.state;
@@ -558,9 +573,16 @@ new Button({
 	},
 });
 
+// The system dictation and confirm screens cover the app; repaint all of it when it is back.
+watch.addEventListener("didFocus", (inFocus) => {
+	if (!inFocus) return;
+	draw();
+	askForState();
+});
+
 watch.addEventListener("connected", () => {
 	connected = watch.connected.pebblekit;
-	if (!connected) fresh = false;
+	if (!connected) fresh = askedForState = false;
 	updateTicker();
 	draw();
 });

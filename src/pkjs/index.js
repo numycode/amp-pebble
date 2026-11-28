@@ -24,6 +24,7 @@ function pump() {
     // These messages only update the display, so retrying is safe (unlike sends to Puck).
     // The watch refuses them while the app is still starting.
     entry.tries += 1;
+    console.log('watch refused an update (try ' + entry.tries + ')');
     if (entry.tries < 4) {
       outbox.unshift(entry);
       setTimeout(next, 400 * entry.tries);
@@ -122,6 +123,7 @@ function push(view, force) {
   var parts = view.body ? splitBytes(view.body, PART_BYTES) : [];
   var rev = (Date.now() / 1000 | 0) % 100000;
   var age = view.sentAt ? Math.max(0, Math.round(Date.now() / 1000 - view.sentAt)) : 0;
+  console.log('to watch: ' + view.state + ' (' + parts.length + ' parts)');
   toWatch({
     STATE: view.state,
     SENT: clipBytes(view.sent, FIELD_BYTES),
