@@ -63,7 +63,11 @@ try {
 	const saved = JSON.parse(localStorage.getItem("view"));
 	if (saved) Object.assign(model, saved, { since: Date.now() });
 } catch (e) {}
-let connected = watch.connected.pebblekit;
+// Linked to the phone: the Bluetooth link to the Pebble app (all dictation needs), or proof that
+// PKJS is up. On the iPhone `pebblekit` read false while the phone was connected, so it alone
+// can't gate anything; commands wait in `queued` until the message channel opens.
+const phoneLinked = () => !!(watch.connected.app || watch.connected.pebblekit);
+let connected = phoneLinked();
 let fresh = false; // has the phone answered since launch?
 
 const ui = {
@@ -368,6 +372,7 @@ let queued = null; // a command waiting for the channel to open; only the latest
 const message = new Message({
 	keys: ["CMD", "TEXT", "STATE", "SENT", "AGE", "CHOICES", "ANSWERABLE", "REV", "PART", "PARTS", "BODY", "TOAST"],
 	onReadable() {
+		markLinked();
 		try {
 			receive(this.read());
 		} catch (e) {
@@ -376,6 +381,7 @@ const message = new Message({
 	},
 	onWritable() {
 		writable = true;
+		markLinked();
 		if (queued) {
 			const cmd = queued;
 			queued = null;
@@ -386,6 +392,14 @@ const message = new Message({
 	},
 	onSuspend() { writable = false; },
 });
+
+// A message from or to PKJS proves the phone is there, whatever watch.connected says.
+function markLinked() {
+	if (connected) return;
+	connected = true;
+	updateTicker();
+	draw();
+}
 
 // The phone resends everything it has. Needed after the system dictation or confirm screen
 // covered the app: messages that arrive meanwhile are acknowledged but never reach onReadable.
@@ -478,7 +492,11 @@ const dictation = new Dictation({
 dictation.configure({ confirm: true, errorDialogs: true });
 
 function dictate(mode) {
-	if (!connected) return toast("Connect your phone to send to Amp.");
+	connected = connected || phoneLinked() || writable;
+	if (!connected) {
+		console.log("not linked: app " + watch.connected.app + ", pebblekit " + watch.connected.pebblekit);
+		return toast("Connect your phone to send to Amp.");
+	}
 	dictateAs = mode;
 	try {
 		dictation.start();
@@ -590,7 +608,7 @@ watch.addEventListener("didFocus", (inFocus) => {
 });
 
 watch.addEventListener("connected", () => {
-	connected = watch.connected.pebblekit;
+	connected = phoneLinked() || writable;
 	if (!connected) fresh = askedForState = false;
 	updateTicker();
 	draw();
