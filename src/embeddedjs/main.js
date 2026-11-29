@@ -335,10 +335,6 @@ function drawChooser() {
 	render.fillRectangle(T.bg, 0, 0, CW, H);
 	render.fillRectangle(BLUE, 0, 0, CW, HEADER);
 	render.drawText("Send to", font18b, WHITE, PAD, 4);
-	if (ui.chooser.viaBack) {
-		const hint = "BACK exits";
-		render.drawText(hint, font14, WHITE, CW - PAD - render.getTextWidth(hint, font14), 9);
-	}
 	const rows = [
 		["Current chat", model.sent ? "Last: " + model.sent : "Continue your Amp chat"],
 		["New chat", "Start a fresh conversation"],
