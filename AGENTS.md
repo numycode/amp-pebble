@@ -172,13 +172,19 @@ Checked in code and in the built pbw, no sends:
 - Puck text: stored and drawn as text. No `eval`, `innerHTML` or links built from it; PKJS strips Markdown for display only.
 - Input limits added: `send_to_agent` refuses messages over 4000 characters (the schema's limit, which the host may not enforce), and settings refuses a token with spaces or non-ASCII before contacting Amp. Tests for both (15 pass; each fails with its check removed).
 - Permissions: `SendToAmp` is `write` because SDK 4.44 rejects `dangerous`. On install the iPhone's Pebble app listed three permissions: "Connect to ampcode.com" (`Internet`), "Send data off your phone (via Amp (dev))" (the app's `InvokeAction` on its own plugin), and `SendToAmp` with its DRAFT label as written ("DRAFT (owner to word): Send messages to Amp ..."), so the label must be worded before publishing. RAN (phone, owner-reported, 2026-11-29). Denying a permission on the phone is not tried yet.
-- Still DRAFT for the owner: permission label, the three `reason` strings, the account-wide token warning.
+- Owner wording applied 2026-11-29: name "Amp", `SendToAmp` label "Send messages to Amp", the three `reason` strings and the settings-page token warning. Its claims checked against the code: the token lives only in `Pebble.secureStorage` on the phone, is sent only to `https://ampcode.com/mcp`, and the Remove token button deletes it.
 
 ### Question close and chat picker (2026-11-29, owner request)
 
 - While `waiting_for_user`, `amp/puck` keeps polling `read_reply` with the question's handle. When it reads anything but `waiting_for_user`, or Puck says the conversation is not found, the state becomes `answered`: question and reply cleared (the owner already saw the reply in Amp), the watch shows \"Ready\" with \"You answered Amp's question in Amp.\" and polling stops. A network error keeps the question open.
 - SELECT opens a \"Send to\" picker like Agent Chat's: **Current chat** (labelled with your last message) or **New chat**; BACK closes it. This replaces hold-SELECT-for-new. The plugin serves `agent/chats` with the same two instances, and `send_to_agent` accepts `chat_id` `current`, `new` or nothing.
 - Checked in the emulator with saved state and a temporary build that refused sends: the answered screen, the picker, and that \"Current chat\" sends no `chat_id` and \"New chat\" sends `chat_id: \"new\"`. 19 tests. Not yet run on the phone.
+
+### Publishing facts (checked 2026-11-29)
+
+- A pbw with a watchapp and a plugin keeps type `watchapp` and is listed with apps and with plugins (appstore API docs at appstore-api.repebble.com). It goes through the normal app route (`pebble publish` or dashboard _New_), not _New Plugin_, which takes only plugin-only pbws ([publishing plugins](https://developer.repebble.com/guides/plugins/publishing-plugins.md)).
+- Two categories: a watchapp category the owner picks (Daily, Tools & Utilities, Notifications, Remotes, Health & Fitness, Games; [preparing a submission](https://developer.repebble.com/guides/appstore-publishing/preparing-a-submission.md)), plus a plugin category the store reads from the manifest. Every store plugin whose sources start with `agent` is under "AI Agents" (slug `agent`), including Claude (plugin-only, so only "AI Agents") and OpenCode Status (watchapp + plugin: "Tools & Utilities, AI Agents"). Ours serves `agent/configured` first, so it should get "AI Agents" the same way. Seen in the API data, not documented.
+- Icons: small 80×80, large 144×144, PNG/JPEG/GIF, at most 4.4 MB. Screenshots: emery 200×228, up to 5, not framed; a new app needs at least one with `pebble publish`. Apps go live as soon as they are submitted (no review) and start Listed.
 
 ## Build and emulator commands (orb or dev machine shell)
 

@@ -9,7 +9,7 @@
     "test": "node --test test/"
   },
   "pebble": {
-    "displayName": "Amp (dev)",
+    "displayName": "Amp",
     "uuid": "ca09a474-73e1-4b70-81b5-bdf26e63bd74",
     "projectType": "moddable",
     "sdkVersion": "3",
@@ -27,19 +27,19 @@
       {
         "name": "Internet",
         "parameters": { "domains": ["ampcode.com"] },
-        "reason": "DRAFT (owner to word): To send your messages to Amp and read its replies",
+        "reason": "To send your prompts to Amp and read replies",
         "required": true
       },
       {
         "name": "SendToAmp",
         "plugin": "ca09a474-73e1-4b70-81b5-bdf26e63bd74",
-        "reason": "DRAFT (owner to word): So the watch app can send what you dictate to Amp",
+        "reason": "To send your prompts to Amp",
         "required": true
       },
       {
         "name": "InvokeAction",
         "plugin": "ca09a474-73e1-4b70-81b5-bdf26e63bd74",
-        "reason": "DRAFT (owner to word): So the watch app can send what you dictate to Amp",
+        "reason": "To send your prompts to Amp",
         "required": true
       }
     ],
@@ -47,7 +47,7 @@
       "description": "Sends a message to the user's Amp Puck conversation (ampcode.com) and shows Puck's reply or question. The user sets their Amp token in settings.",
       "script": "src/plugin/index.js",
       "definesPermissions": [
-        { "name": "SendToAmp", "label": "DRAFT (owner to word): Send messages to Amp", "kind": "write" }
+        { "name": "SendToAmp", "label": "Send messages to Amp", "kind": "write" }
       ],
       "sources": [
         {
