@@ -188,6 +188,7 @@ Checked in code and in the built pbw, no sends:
 - Icons: small 80×80, large 144×144, PNG/JPEG/GIF, at most 4.4 MB. Screenshots: emery 200×228, up to 5, not framed; a new app needs at least one with `pebble publish`. Apps go live as soon as they are submitted (no review) and start Listed.
 - Description: shown in a `<pre>` (`white-space: pre-wrap`) on apps.repebble.com, so it is plain text with line breaks kept; URLs are not linked and Markdown is shown as typed (checked on Universal AI's listing, 2026-11-29). Clickable links go in the Website URL and Source code URL fields.
 - Owner decisions 2026-11-29: version 1.0.0; watchapp category Tools & Utilities (AI Agents should come from the plugin); owner-made icons in `store/` (`icon-small-80.png` 80×80, `icon-large-144.png` 144×144, not bundled in the pbw); published Listed. Description not written yet. Store screenshots (emery, 200×228) in `store/screenshots/`, taken from seeded states with a fake emulator token and no sends.
+- Owner's description is in `store/description.txt` (plain text, reviewed for accuracy 2026-11-29). pebble-tool 5.3.0 `publish` (source read): the interactive prompt reads the description as one line, so pass it with `--non-interactive --description "$(cat store/description.txt)"`; `--category tools` is Tools & Utilities; `--is-published` defaults to false (the docs say releases publish immediately), so without it the release is a draft; it needs `pebble login` (the orb is not logged in).
 
 ## Build and emulator commands (orb or dev machine shell)
 

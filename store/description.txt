@@ -1,0 +1,29 @@
+Amp is an unofficial plugin + app that allows you to talk to Amp's (ampcode.com) assistant called Puck that can control your threads, answer questions, and more on your wrist.
+
+Features:
+* Send messages with dictation to a new chat or the most recent chat
+
+* See Puck's reply on your watch's screen
+
+* Vibrates when Puck replies
+
+* Won't resend a message if it can't tell whether it arrived
+
+* Light and dark theme (doesn't sync with OS)
+
+* Plugin works like any other agent plugin, so it works in apps like Agent Chat and (untested) on the Index 01 (other apps may not show replies. the Index 01 does not support seeing replies on the device)
+
+Info:
+* Designed only for the Pebble Time 2, built on Alloy
+
+* This needs Pebble app version 2.0.0 or later
+
+Privacy:
+
+* This plugin requires an Amp access token as previously stated. Keep the token safe, anyone who has it has full access to your account. This plugin stores it in the Pebble app's encrypted storage and it will only be sent to Amp to authenticate via HTTPS. I cannot access your token, and it is not sent to any other server (other than ampcode.com, of course).
+
+* All messages to Amp are sent through HTTPS, thus encrypted.
+
+* Nothing will be sent unless you dictate and confirm messages from the watchapp.
+
+You need an Amp account and an access token from Amp settings to use this, along with free tokens or an inference provider to use Puck. Usage of Amp is subject to their Terms of Service (ampcode.com/terms) and Privacy Policy (ampcode.com/privacy-policy). This is not officially by Amp.
