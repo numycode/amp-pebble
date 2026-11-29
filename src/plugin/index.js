@@ -237,10 +237,26 @@ async function refresh(respond) {
   respond.ok({ text: state.status, refreshed: ['amp/puck'] });
 }
 
+// Local only: puts a finished reply away so amp/puck reads idle again (the watch's Ready screen).
+// Keeps the handle and conversation, so the next send still tells its reply from this one.
+// Refused while a reply is pending or a question is open: those still need polling.
+function clear(respond) {
+  var state = loadState();
+  if (POLLED[state.status]) return respond.error('INVALID_REQUEST', 'Amp is not done yet.');
+  state.status = 'idle';
+  state.sent = null;
+  state.reply = null;
+  state.error = null;
+  state.question = null;
+  saveState(state);
+  respond.ok({ text: 'idle', refreshed: ['amp/puck'] });
+}
+
 Pebble.registerActionHandler(async function (request, respond) {
   var args = request.args || {};
   try {
     if (request.action === 'refresh') return await refresh(respond);
+    if (request.action === 'clear') return clear(respond);
     if (request.action === 'send_to_agent') return await sendToAgent(args, respond);
     respond.error('INVALID_REQUEST', 'Unknown action ' + request.action);
   } catch (e) {

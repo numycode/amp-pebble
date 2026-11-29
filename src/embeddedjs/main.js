@@ -15,7 +15,8 @@
 //   message) or a new chat. Puck can't send to older chats. Its last row switches between the
 //   BACK closes the picker; on the main screen BACK exits.
 // - "Settings" with a down arrow sits at the bottom of the Ready screen; DOWN opens the settings
-//   screen (the light/dark theme), and UP or BACK there returns.
+//   screen (the light/dark theme), and UP or BACK there returns. A finished reply ends with
+//   "Back to Ready" instead; DOWN at its end puts the reply away (the plugin's clear action).
 // - Short vibration when Amp answers, double when it asks.
 // - The last view is kept on the watch, so reopening the app shows it straight away.
 import Poco from "commodetto/Poco";
@@ -104,7 +105,8 @@ const ui = {
 	replyTop: 0,
 	chooser: null, // { sel } while the chat picker is open
 	settings: false, // the settings screen is open
-	hasSettings: false, // the main screen is Ready and offers Settings
+	lastMove: 0, // when UP or DOWN last moved the main screen
+	footer: null, // "Settings" on Ready, "Back to Ready" under a finished reply, else null
 	toast: null,
 	toastTimer: null,
 	phase: 0,
@@ -175,7 +177,7 @@ function layoutConversation() {
 		y = 34;
 		if (model.state === "answered") y = addText(items, 10, "You answered Amp's question in Amp.", font14b, ink(GREEN)) + 10;
 		y = addText(items, y, "Press SELECT, pick a chat and speak to send a message to Amp.", font18, T.text);
-		return finish(items, y, true);
+		return finish(items, y, SETTINGS);
 	}
 	if (model.sent) {
 		items.push({ lines: ["You"], font: font14b, color: T.muted, x: PAD, y });
@@ -193,7 +195,7 @@ function layoutConversation() {
 	} else if (model.state === "replied") {
 		y = addText(items, y, "Amp replied with no text. Open the conversation in Amp to see it.", font18, T.muted);
 	}
-	return finish(items, y);
+	return finish(items, y, PENDING[model.state] || model.state === "loading" ? null : TO_READY);
 }
 
 function layoutQuestion() {
@@ -211,13 +213,15 @@ function layoutQuestion() {
 	return finish(items, y);
 }
 
-// The "Settings" entry at the bottom of the Ready screen.
+// The entry under the main screen's content, reached with DOWN: pinned to the bottom when the
+// content fits, otherwise after it.
 const FOOTER = font18b.height + 18;
+const SETTINGS = "Settings", TO_READY = "Back to Ready";
 
-function finish(items, height, settings = false) {
+function finish(items, height, footer = null) {
 	ui.items = items;
-	ui.hasSettings = settings;
-	ui.height = settings ? Math.max(height + 6, VIEW_H - FOOTER) + FOOTER : height + 6;
+	ui.footer = footer;
+	ui.height = footer ? Math.max(height + 6, VIEW_H - FOOTER) + FOOTER : height + 6;
 	return items;
 }
 
@@ -302,8 +306,8 @@ function drawContent() {
 		}
 	}
 	const footer = top + ui.height - FOOTER;
-	if (ui.hasSettings && footer < H) {
-		const label = "Settings";
+	if (ui.footer && footer < H) {
+		const label = ui.footer;
 		render.drawText(label, font18b, T.muted, (CW - render.getTextWidth(label, font18b)) / 2, footer);
 		chevron(CW / 2, footer + font18b.height + 6, false, T.muted);
 	}
@@ -408,7 +412,7 @@ function draw() {
 		drawContent(); // first, so text scrolled under the header is covered by it
 		drawHeader();
 		const select = connected && !PENDING[model.state] && view() !== "question" ? "mic" : null;
-		drawActionBar(ui.scroll > 0 ? "up" : null, select, ui.hasSettings || ui.scroll < maxScroll() ? "down" : null);
+		drawActionBar(ui.scroll > 0 ? "up" : null, select, ui.footer || ui.scroll < maxScroll() ? "down" : null);
 		drawToast();
 	}
 	render.end();
@@ -642,6 +646,12 @@ function showSettings(on) {
 	draw();
 }
 
+// Puts a finished reply away. Shown at once; the phone follows (CMD clear).
+function backToReady() {
+	write(new Map([["CMD", "clear"]]));
+	apply({ state: "idle", sent: "", age: 0, choices: [] }, "");
+}
+
 function back() {
 	if (ui.chooser) return closeChooser();
 	if (ui.settings && view() !== "card") return showSettings(false);
@@ -663,7 +673,16 @@ function move(dir) {
 	}
 	if (view() === "card") return;
 	if (ui.settings) return dir < 0 && showSettings(false);
-	if (dir > 0 && ui.hasSettings && ui.scroll >= maxScroll()) return showSettings(true);
+	// Holding DOWN repeats every 150 ms; it scrolls to the end and stops there. Only a fresh
+	// press goes on to the footer, so a held button can't put a reply away unread.
+	const now = Date.now();
+	const newPress = now - ui.lastMove > 400;
+	ui.lastMove = now;
+	if (dir > 0 && ui.footer && ui.scroll >= maxScroll()) {
+		if (!newPress) return;
+		if (ui.footer === SETTINGS) return showSettings(true);
+		return backToReady();
+	}
 	scrollBy(dir * STEP);
 }
 

@@ -247,3 +247,20 @@ test('agent/chats offers the current chat and a new one, and chat_id picks betwe
   assert.deepStrictEqual(puck.calls.map((c) => c.args.params.newConversation), [undefined, true]);
   assert.strictEqual(bad.code, 'INVALID_ARGS');
 });
+
+test('clear puts a finished reply away but still tells the next reply from it', async () => {
+  const s = storage();
+  s.local.puck = JSON.stringify({ status: 'working', sent: 'long task', handle: 'v1:T-1:M-1', conversationID: 'T-1' });
+  const none = fakePuck(() => { throw new Error('must not fetch'); });
+  assert.strictEqual((await host(s, none).action('clear', {})).ok, false); // a pending reply stays
+  s.local.puck = JSON.stringify({ status: 'replied', sent: 'ping', reply: 'pong', handle: 'v1:T-1:M-1', conversationID: 'T-1' });
+  assert.strictEqual((await host(s, none).action('clear', {})).ok, true);
+  const idle = await host(s, none).source('amp', 'puck');
+  assert.deepStrictEqual([status(idle), reply(idle), idle.data.instances[0].properties.sent], ['Nothing sent yet', undefined, undefined]);
+  // A send torn down before its handle came back: Puck's latest is still the cleared reply.
+  const latest = { status: 'replied', reply: 'pong', replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' };
+  const puck = fakePuck((body) => body.params.arguments.action === 'send' ? new Promise(() => {}) : puckResult(latest));
+  host(s, puck, { timers: false }).action('send_to_agent', { message: 'next' });
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(status(await host(s, puck).source('amp', 'puck')), 'Sent, waiting for Amp');
+});

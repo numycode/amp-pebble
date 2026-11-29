@@ -1,5 +1,5 @@
 // PebbleKit JS (phone). Bridges the watch app to this pbw's own plugin:
-// - watch -> phone: CMD "hello" | "send" | "new", with TEXT
+// - watch -> phone: CMD "hello" | "poll" | "clear" | "send" | "new" (the last two with TEXT)
 // - phone -> watch: one header message (STATE, SENT, AGE, CHOICES, REV, PARTS),
 //   then PARTS body messages (REV, PART, BODY), or a TOAST line.
 // Puck's text is untrusted: it is cleaned up for display and nothing else.
@@ -241,6 +241,12 @@ Pebble.addEventListener('appmessage', function (e) {
     poll(); // the watch was away (dictation, another app): catch up now
   } else if (cmd === 'poll') {
     poll();
+  } else if (cmd === 'clear') {
+    // Back to Ready: shown at once; the plugin's idle state follows.
+    update({ state: 'idle', sent: '', choices: '', body: '' });
+    Pebble.invokeAction({ plugin: PLUGIN, action: 'clear', args: {} }).then(function (result) {
+      if (!result.ok) console.log('clear: ' + result.code);
+    }, function () {});
   } else if ((cmd === 'send' || cmd === 'new') && text) {
     var args = { message: text };
     if (cmd === 'new') args.chat_id = 'new';

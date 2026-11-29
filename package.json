@@ -98,6 +98,12 @@
           "targets": ["amp/puck"]
         },
         {
+          "name": "clear",
+          "description": "Put the last reply away so amp/puck shows nothing sent. Changes only this plugin's saved state; sends nothing to Amp. Refused while a reply is pending or a question is open.",
+          "parameters": { "type": "object", "properties": {}, "additionalProperties": false },
+          "targets": ["amp/puck", "agent/chats"]
+        },
+        {
           "name": "send_to_agent",
           "description": "Send a message to the user's current Amp Puck conversation. Puck can start agents, so send only what the user asked to send. Returns Puck's reply or question when it comes back within a few seconds; otherwise the reply appears later in amp/puck. Never retry automatically: a retry can deliver the message twice.",
           "parameters": {
