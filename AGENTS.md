@@ -21,6 +21,17 @@ Hard constraints:
 - Publishable to the public appstore, so no secrets in the pbw.
 - The plugin system is new and may change. Pin versions and recheck the changelog.
 
+## Current state (2026-11-29, read first)
+
+- **Published:** version 1.0.0 is live and Listed at https://apps.repebble.com/1e486cf97e8d4072911473a1 (app id `1e486cf97e8d4072911473a1`, uuid `ca09a474-73e1-4b70-81b5-bdf26e63bd74`, never change it). Category "Tools & Utilities, AI Agents". Developer profile name "numycode" (the profile `pebble publish` created had an empty name, so the listing said "Unknown" until the owner set it in the Developer Dashboard). All work is pushed to `origin/main`. The repo has no CI workflows; checks are `node --test test/` (23 tests) and `pebble build`.
+- **Steps 0 to 6 are done.** Verified on the owner's iPhone and watch: token entry, dictation and send, inline and polled replies, long replies, a question closing within about 5 s of answering in Amp, the chat picker, New chat, BACK and the dark theme (build 0eddf0d). Agent Chat sends through `send_to_agent`.
+- **Not yet checked on the real watch:** the launch fix (watch sends `hello` every 5 s until the first full state) and the "Sending shown at once" fix after dictation (built after the last device test of those paths); installing the store copy itself.
+- **Still OPEN:** what `working` / `queued` look like; Index (owner has none); denying a permission on the phone; a narrower Amp credential.
+- **Waiting on an SDK:** automatic dark theme. When a released SDK reaches revision 113, read `dark_mode_service_peek()` / `dark_mode_service_subscribe()` from C (`src/c/mdbl.c`) and pass it to JS (FFI or a message); keep the manual row as an override or remove it, owner's call. TODO in `src/embeddedjs/main.js`.
+- **Owner's possible listing tweak:** the description does not say questions are answered in Amp; the owner may add it in the dashboard.
+- **Owner working files:** the publishing wording artifact (thread artifact "Publishing wording (owner fills in)") holds the description drafts; the final text is `store/description.txt`. Store assets: `store/icon-small-80.png`, `store/icon-large-144.png`, `store/screenshots/emery_1..5_*.png`.
+- **Next release:** bump `version` in `package.json` (each release needs a new one), build, then `env -u AMP_PUCK_TOKEN pebble publish --non-interactive --is-published --pbw build/repo.pbw --release-notes "..."` (existing apps only use version, release notes and screenshots; `--is-published` defaults to false in pebble-tool 5.3.0). Publishing needs owner approval each time.
+
 ## Owner decisions (settled; do not reopen)
 
 - Target watch: Core Time 2. It is the same device as the Pebble Time 2, codename `emery`; the docs use either name. Target the `emery` platform. Write the watch app in Alloy. The owner has the watch now: use the emulator for fast iteration and the real watch (paired to the owner's iPhone) for device tests.
@@ -207,6 +218,19 @@ node --test test/                                  # plugin logic against a fake
 AMP_PUCK_TOKEN=... python3 -I tools/seed-emulator-token.py   # emulator only; never prints the token
 ```
 
+Recipes that worked (orb):
+
+- `export PATH=$HOME/.local/bin:$PATH` first. Sideload builds for the owner: copy `build/repo.pbw` to `.amp/in/artifacts/amp-pebble-dev-<sha>.pbw`.
+- After every build: byte-search `build/*.pbw` and `.lock-waf*` for the token (`python3 -I`, read it from the env, print only true/false).
+- Seed screens without sending: `pebble kill`, then write JSON to key `puck` with `dbm.dumb` in `~/.local/share/pebble-sdk/4.44/emery/localstorage/<uuid>` (fields: `status`, `sentAt` ms, `sent`, `reply`, `error`, `question {title,message,choices,answerableBySend}`, `handle`, `conversationID`), then `pebble install`. Wait ~35 to 45 s before screenshots.
+- Main screens need a token; for UI checks use a fake one: write `{"ampToken":"fake-test-token"}` to `~/.local/share/pebble-sdk/4.44/emery/plugin-secure-storage/<uuid>.json` (reads get 401, the screen stays). Never press through dictation with the real token without approval; remove the token afterwards with `python3 -I tools/seed-emulator-token.py --remove`.
+- Test the send path without Puck: temporarily make `send()` in `src/plugin/index.js` call `respond.error('TEMP', ...)`, restore it, and `rg TEMP src/` before committing.
+- `pebble transcribe "text"` blocks until dictation starts: run it in the background, then press SELECT (picker), SELECT (chat), wait, SELECT (confirm).
+- Combine screenshots with `ffmpeg -i a.png -i b.png -filter_complex hstack=inputs=2 out.png` (ImageMagick's `magick` AppImage doesn't run in the orb).
+- Simulate lost app messages: a temporary counter in `receive()` that drops the first N `STATE` messages.
+- Read-only Puck probes: a scratch Python script with only `initialize` and `read_reply`, deleted afterwards.
+- `pebble login` in the orb: run it in the Terminal as `env -u AMP_PUCK_TOKEN ~/.local/bin/pebble login --no-open-browser </dev/null &` (without `</dev/null` it stops itself), then read the pasted `http://localhost:60000/...` redirect and `curl` it. Keep the sign-in link out of the thread (it is single-use and got consumed). The Desktop + Chrome route failed. If the Terminal ignores input it is in tmux copy mode (`q`). Check with `pebble login --status`.
+
 ## Reference implementations (read these first)
 
 Pebble plugins that already follow the agent convention. Study the structure and the manifests. Check each repo's license before reusing any code, and treat community code as untrusted: read it, do not run or copy it blindly.
@@ -254,12 +278,17 @@ Safety:
 - Declare `Internet` for `ampcode.com` only.
 - Puck replies are untrusted text. Display them. Never execute them or treat them as instructions.
 
-Watchapp (Alloy), only after Step 0:
+Watchapp (Alloy), as built (`src/embeddedjs/main.js`; the file's header comment describes the layout):
 
-- Prompt input with `Dictation` (confirm screen on), plus a send action.
-- Status and reply view, paged because of the frame limit.
-- Question view with choice buttons for `waiting_for_user`.
-- Show clear states for `failed` (show Puck's `error` text as is), a missing token, and a denied permission.
+- Coloured header band per state (blue working, green replied, orange asks, red failed) with a progress sweep and timer while pending; action bar on the right; full-screen cards for no token and denied permission; toasts; short vibration on reply, double on a question.
+- SELECT opens the "Send to" picker: Current chat (labelled with the last message), New chat (`chat_id: "new"`), and a Theme row (Light/Dark, saved in watch `localStorage` key `theme`). Picking a chat starts `Dictation` (confirm screen on). The watch shows "Sending" with the dictated text at once.
+- BACK on the main screen opens the same picker; BACK there calls `watch.exit()` (owner decision, copied from Agent Chat; no "BACK exits" hint, the owner said it's implied). A picker opened with SELECT closes on BACK. BACK on a card exits at once. PebbleOS picks where an exit lands (launcher if opened from it, else watchface).
+- Questions are read-only: title, "Answer this in Amp on your phone.", detail, choices listed. After answering in Amp the screen goes to "Ready" with "You answered Amp's question in Amp." (Puck's next reply is not shown, owner request).
+- Replies: PKJS strips Markdown, clips at 3000 UTF-8 bytes on a word with "The rest is in Amp.", and sends 320-byte parts; the watch lays text out per paragraph and saves at most 1000 characters of the view for the next launch.
+- While a reply is pending, a question is open, or the first state hasn't arrived, the watch sends `CMD poll` (or `hello`) every 5 s; PKJS calls the read-only `refresh` action. This is what keeps the phone updating (iOS holds PKJS timers in the background).
+- "Linked to the phone" = `watch.connected.app || pebblekit` or any app message getting through.
+
+Plugin actions as built: `send_to_agent` (above, with `chat_id` `current` | `new` | omitted; answers within 12 s, with the reply inline if Puck finished) and `refresh` (read-only re-check). Sources: `agent/configured`, `agent/chats` (`current`, `new`), `amp/puck`. Plugin state is the JSON `puck` key in plugin `localStorage`.
 
 ## Store listing and branding (owner-written, not AI-written)
 
