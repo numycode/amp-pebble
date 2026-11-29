@@ -14,7 +14,8 @@ var READ_DEADLINE_MS = 10000;
 // A send whose reply never showed up becomes "unknown" after this long.
 var PENDING_LIMIT_MS = 15 * 60 * 1000;
 var MAX_MESSAGE = 4000; // as send_to_agent's schema says; the host may not enforce it
-var MAX_TEXT = 1500; // longest reply, question or error text a source or action returns
+var MAX_TEXT = 6000; // longest reply, question or error text a source or action returns;
+// the watch app shows less (PKJS clips it to what the watch can hold)
 var PENDING = { sending: true, queued: true, working: true };
 // Re-read while these last: a pending send, or a question the user may answer in Amp.
 var POLLED = { sending: true, queued: true, working: true, waiting_for_user: true };

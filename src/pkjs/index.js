@@ -7,7 +7,9 @@
 var PLUGIN = 'ca09a474-73e1-4b70-81b5-bdf26e63bd74'; // this pbw's uuid (package.json)
 var PART_BYTES = 320; // app message frames carry about 450 bytes; leave room for keys
 var FIELD_BYTES = 180; // SENT and CHOICES
-var MAX_BODY_CHARS = 1500;
+// What the watch app can lay out: a 5000-byte reply ran it out of memory in the emulator.
+var MAX_BODY_BYTES = 3000;
+var MORE = '\u2026\n\nThe rest is in Amp.';
 
 // ---------------------------------------------------------------- outbox
 
@@ -94,8 +96,17 @@ function plain(text) {
     .replace(/^\s*[-*]\s+/gm, '\u2022 ')
     .replace(/\r/g, '')
     .replace(/\n{3,}/g, '\n\n')
-    .trim()
-    .slice(0, MAX_BODY_CHARS);
+    .trim();
+}
+
+// Cuts a long reply at a word and says so, rather than stopping mid-sentence without a sign.
+function clipBody(text) {
+  var parts = splitBytes(text, MAX_BODY_BYTES - 40);
+  if (parts.length < 2) return text;
+  var cut = parts[0];
+  var space = cut.search(/\s\S*$/);
+  if (space > cut.length - 40) cut = cut.slice(0, space);
+  return cut.replace(/\s+$/, '') + MORE;
 }
 
 // ---------------------------------------------------------------- state to the watch
@@ -120,7 +131,7 @@ function viewFrom(p) {
     sent: plain(prop(p, 'sent')),
     sentAt: sentAt,
     choices: state === 'waiting_for_user' ? prop(p, 'choices') || '' : '',
-    body: plain(body),
+    body: clipBody(plain(body)),
   };
 }
 

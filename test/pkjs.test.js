@@ -42,7 +42,7 @@ const bytes = (s) => Buffer.byteLength(s, 'utf8');
 
 test('a long reply reaches the watch in frame-sized parts that join back losslessly', () => {
   const p = phone();
-  const reply = ('Grüße — “quoted” 🎉 ' + 'x'.repeat(40) + '\n').repeat(30); // multibyte across part edges
+  const reply = ('Grüße — “quoted” 🎉 ' + 'x'.repeat(40) + '\n').repeat(35); // 2134 characters, multibyte across part edges
   p.data({ state: long('replied'), sent: long('hi'), reply: long(reply) });
   const [header, ...parts] = p.sent;
   assert.strictEqual(header.STATE, 'replied');
@@ -54,7 +54,17 @@ test('a long reply reaches the watch in frame-sized parts that join back lossles
     assert.ok(!/\uFFFD/.test(Buffer.from(part.BODY, 'utf8').toString()), 'split inside a character');
   }
   const joined = parts.sort((a, b) => a.PART - b.PART).map((x) => x.BODY).join('');
-  assert.strictEqual(joined, reply.trim().slice(0, 1500));
+  assert.strictEqual(joined, reply.trim());
+});
+
+test('a reply too long for the watch is cut at a word and says the rest is in Amp', () => {
+  const p = phone();
+  const reply = 'Grüße 🎉 ' + 'word '.repeat(1000) + 'LAST';
+  p.data({ state: long('replied'), sent: long('hi'), reply: long(reply) });
+  const joined = p.sent.slice(1).sort((a, b) => a.PART - b.PART).map((x) => x.BODY).join('');
+  assert.ok(bytes(joined) <= 3000, 'too big for the watch: ' + bytes(joined));
+  assert.ok(bytes(joined) > 2800, 'cut too short: ' + bytes(joined));
+  assert.match(joined, /^Grüße 🎉 (word )*word\u2026\n\nThe rest is in Amp\.$/);
 });
 
 test('an unchanged refresh sends nothing, so the watch radio stays quiet', () => {

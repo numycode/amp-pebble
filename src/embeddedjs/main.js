@@ -44,6 +44,7 @@ const ORANGE = c(0xff5500), RED = c(0xaa0000);
 
 const PENDING = { sending: true, queued: true, working: true };
 const POLL_MS = 5000;
+const SAVED_BODY = 1000; // characters of the reply kept for the next launch
 const STATES = {
 	loading: ["Connecting", GREY],
 	idle: ["Ready", GREY],
@@ -128,11 +129,17 @@ function clipLines(lines, max, font, width) {
 
 // Items are positioned in content coordinates (0 = just below the header).
 function addText(items, y, text, font, color, max) {
-	let lines = wrap(text, font, CW - 2 * PAD);
-	if (max) lines = clipLines(lines, max, font, CW - 2 * PAD);
-	for (const line of lines) {
-		items.push({ text: line, font, color, x: PAD, y });
-		y += font.height;
+	if (max) {
+		const lines = clipLines(wrap(text, font, CW - 2 * PAD), max, font, CW - 2 * PAD);
+		items.push({ lines, font, color, x: PAD, y });
+		return y + lines.length * font.height;
+	}
+	// One item per paragraph: one item per line, or one array for a whole long reply, runs the
+	// watch out of memory (a 6 kB allocation failed at 6000 characters).
+	for (const para of String(text).split("\n")) {
+		const lines = wrap(para, font, CW - 2 * PAD);
+		items.push({ lines, font, color, x: PAD, y });
+		y += lines.length * font.height;
 	}
 	return y;
 }
@@ -148,7 +155,7 @@ function layoutConversation() {
 		return finish(items, y);
 	}
 	if (model.sent) {
-		items.push({ text: "You", font: font14b, color: MUTED, x: PAD, y });
+		items.push({ lines: ["You"], font: font14b, color: MUTED, x: PAD, y });
 		y = addText(items, y + font14b.height, model.sent, font14, MUTED, 3) + 6;
 	}
 	ui.replyTop = Math.max(0, y - 4);
@@ -157,7 +164,8 @@ function layoutConversation() {
 	} else if (model.body) {
 		const color = model.state === "failed" || model.state === "not_sent" ? RED : TEXT;
 		let font = font18;
-		if (model.state === "replied" && wrap(model.body, font24, CW - 2 * PAD).length <= 4) font = font24;
+		if (model.state === "replied" && model.body.length < 120
+			&& wrap(model.body, font24, CW - 2 * PAD).length <= 4) font = font24;
 		y = addText(items, y, model.body, font, color);
 	} else if (model.state === "replied") {
 		y = addText(items, y, "Amp replied with no text. Open the conversation in Amp to see it.", font18, MUTED);
@@ -258,9 +266,13 @@ function drawContent() {
 	render.fillRectangle(WHITE, 0, HEADER, CW, VIEW_H);
 	const top = HEADER - ui.scroll;
 	for (const item of ui.items) {
-		const y = top + item.y;
-		if (y + item.font.height < HEADER || y > H) continue;
-		render.drawText(item.text, item.font, item.color, item.x, y);
+		const h = item.font.height;
+		const first = Math.max(0, Math.floor((HEADER - top - item.y) / h));
+		for (let i = first; i < item.lines.length; i++) {
+			const y = top + item.y + i * h;
+			if (y > H) break;
+			render.drawText(item.lines[i], item.font, item.color, item.x, y);
+		}
 	}
 	// Where you are in a long reply.
 	if (ui.height > VIEW_H) {
@@ -468,9 +480,10 @@ function receive(msg) {
 		incoming.parts[msg.get("PART")] = msg.get("BODY");
 	}
 	if (incoming && incoming.parts.filter((p) => p !== undefined).length === incoming.total) {
-		const done = incoming;
-		incoming = null;
-		apply(done.meta, done.parts.join(""));
+		const meta = incoming.meta;
+		const body = incoming.parts.join("");
+		incoming = null; // free the parts before layout: a long reply needs the memory
+		apply(meta, body);
 	}
 }
 
@@ -486,10 +499,16 @@ function apply(meta, body) {
 	if (PENDING[meta.state]) model.since = Date.now() - meta.age * 1000;
 	fresh = true;
 	if (!changed) return;
-	localStorage.setItem("view", JSON.stringify({
-		state: model.state,
-		sent: model.sent, body: model.body, choices: model.choices,
-	}));
+	// Only a preview for the next launch, until the phone resends everything. The watch's storage
+	// file holds about 8 kB, and a 4000-character reply made the write throw.
+	try {
+		localStorage.setItem("view", JSON.stringify({
+			state: model.state,
+			sent: model.sent, body: model.body.slice(0, SAVED_BODY), choices: model.choices,
+		}));
+	} catch (e) {
+		console.log("could not save the view: " + e);
+	}
 	// Feel it when Amp finishes something you were waiting for, not on every launch.
 	if (PENDING[before] && !PENDING[model.state]) {
 		if (model.state === "waiting_for_user") Vibes.doublePulse();
