@@ -12,7 +12,8 @@
 //   answers in Amp the question closes back to the ready screen; Puck's next reply isn't shown.
 // - Full-screen cards for what the user has to fix: no token, a denied permission.
 // - SELECT opens a chat picker, as Agent Chat does: Puck's current chat (labelled with your last
-//   message) or a new chat. Puck can't send to older chats. BACK closes the picker.
+//   message) or a new chat. Puck can't send to older chats. BACK closes the picker. Its last row
+//   switches between the light and dark theme.
 // - Short vibration when Amp answers, double when it asks.
 // - The last view is kept on the watch, so reopening the app shows it straight away.
 import Poco from "commodetto/Poco";
@@ -41,6 +42,24 @@ const c = (rgb) => render.makeColor(rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff);
 const WHITE = c(0xffffff), BLACK = c(0x000000), TEXT = c(0x000000), MUTED = c(0x555555);
 const LINE = c(0xaaaaaa), GREY = c(0x555555), BLUE = c(0x0055aa), GREEN = c(0x00aa55);
 const ORANGE = c(0xff5500), RED = c(0xaa0000);
+
+// Light and dark themes, picked in the SELECT picker and kept on the watch. Header bands, the
+// marks on cards and the selected picker row keep their colours in both; ink() swaps a band
+// colour used as text for one that stays readable on black.
+// TODO: follow the watch's own Dark Mode (PebbleOS 4.47.1+, dark_mode_service_peek and
+// dark_mode_service_subscribe, SDK revision 113) once a released SDK exposes it; SDK 4.44 is
+// revision 110. See AGENTS.md.
+const THEMES = {
+	light: { bg: WHITE, text: TEXT, muted: MUTED, line: LINE, bar: BLACK, toast: BLACK, ink: new Map() },
+	dark: {
+		bg: BLACK, text: WHITE, muted: c(0xaaaaaa), line: c(0x555555), bar: c(0x555555),
+		toast: c(0x555555),
+		ink: new Map([[BLUE, c(0x55aaff)], [RED, c(0xff5555)], [GREEN, c(0x55ff55)]]),
+	},
+};
+let themeName = localStorage.getItem("theme") === "dark" ? "dark" : "light";
+let T = THEMES[themeName];
+const ink = (color) => T.ink.get(color) ?? color;
 
 const PENDING = { sending: true, queued: true, working: true };
 const POLL_MS = 5000;
@@ -150,25 +169,25 @@ function layoutConversation() {
 	ui.replyTop = 0;
 	if (model.state === "answered" || (!model.sent && !model.body)) {
 		y = 34;
-		if (model.state === "answered") y = addText(items, 10, "You answered Amp's question in Amp.", font14b, GREEN) + 10;
-		y = addText(items, y, "Press SELECT, pick a chat and speak to send a message to Amp.", font18, TEXT);
+		if (model.state === "answered") y = addText(items, 10, "You answered Amp's question in Amp.", font14b, ink(GREEN)) + 10;
+		y = addText(items, y, "Press SELECT, pick a chat and speak to send a message to Amp.", font18, T.text);
 		return finish(items, y);
 	}
 	if (model.sent) {
-		items.push({ lines: ["You"], font: font14b, color: MUTED, x: PAD, y });
-		y = addText(items, y + font14b.height, model.sent, font14, MUTED, 3) + 6;
+		items.push({ lines: ["You"], font: font14b, color: T.muted, x: PAD, y });
+		y = addText(items, y + font14b.height, model.sent, font14, T.muted, 3) + 6;
 	}
 	ui.replyTop = Math.max(0, y - 4);
 	if (PENDING[model.state]) {
-		y = addText(items, y, "Amp is working on it. You can leave the app; the reply waits here.", font18, MUTED);
+		y = addText(items, y, "Amp is working on it. You can leave the app; the reply waits here.", font18, T.muted);
 	} else if (model.body) {
-		const color = model.state === "failed" || model.state === "not_sent" ? RED : TEXT;
+		const color = model.state === "failed" || model.state === "not_sent" ? ink(RED) : T.text;
 		let font = font18;
 		if (model.state === "replied" && model.body.length < 120
 			&& wrap(model.body, font24, CW - 2 * PAD).length <= 4) font = font24;
 		y = addText(items, y, model.body, font, color);
 	} else if (model.state === "replied") {
-		y = addText(items, y, "Amp replied with no text. Open the conversation in Amp to see it.", font18, MUTED);
+		y = addText(items, y, "Amp replied with no text. Open the conversation in Amp to see it.", font18, T.muted);
 	}
 	return finish(items, y);
 }
@@ -178,12 +197,12 @@ function layoutQuestion() {
 	// The question's title is its first line; any further detail follows in regular weight.
 	const body = model.body || "Amp is waiting for your answer.";
 	const cut = body.indexOf("\n");
-	let y = addText(items, 6, cut < 0 ? body : body.slice(0, cut), font18b, TEXT);
-	y = addText(items, y + 2, "Answer this in Amp on your phone.", font14b, ORANGE);
-	if (cut >= 0) y = addText(items, y + 4, body.slice(cut + 1), font18, TEXT);
+	let y = addText(items, 6, cut < 0 ? body : body.slice(0, cut), font18b, T.text);
+	y = addText(items, y + 2, "Answer this in Amp on your phone.", font14b, ink(ORANGE));
+	if (cut >= 0) y = addText(items, y + 4, body.slice(cut + 1), font18, T.text);
 	// Choices are listed, not offered as buttons: they can only be picked in Amp.
 	if (model.choices.length) {
-		y = addText(items, y + 6, "Choices: " + model.choices.join(" \u00b7 "), font18, MUTED);
+		y = addText(items, y + 6, "Choices: " + model.choices.join(" \u00b7 "), font18, T.muted);
 	}
 	return finish(items, y);
 }
@@ -255,7 +274,7 @@ function icon(name, cx, cy) {
 }
 
 function drawActionBar(up, select, down) {
-	render.fillRectangle(BLACK, CW, 0, BAR, H);
+	render.fillRectangle(T.bar, CW, 0, BAR, H);
 	const cx = CW + BAR / 2;
 	if (up) icon(up, cx, 30);
 	if (select) icon(select, cx, H / 2);
@@ -263,7 +282,7 @@ function drawActionBar(up, select, down) {
 }
 
 function drawContent() {
-	render.fillRectangle(WHITE, 0, HEADER, CW, VIEW_H);
+	render.fillRectangle(T.bg, 0, HEADER, CW, VIEW_H);
 	const top = HEADER - ui.scroll;
 	for (const item of ui.items) {
 		const h = item.font.height;
@@ -278,7 +297,7 @@ function drawContent() {
 	if (ui.height > VIEW_H) {
 		const h = Math.max(16, Math.round(VIEW_H * VIEW_H / ui.height));
 		const y = HEADER + Math.round((VIEW_H - h) * ui.scroll / maxScroll());
-		render.fillRectangle(LINE, CW - 3, y, 2, h);
+		render.fillRectangle(T.line, CW - 3, y, 2, h);
 	}
 }
 
@@ -287,33 +306,33 @@ function drawToast() {
 	const lines = clipLines(wrap(ui.toast, font14b, CW - 28), 3, font14b, CW - 28);
 	const h = lines.length * font14b.height + 14;
 	const y = H - h - 8;
-	render.drawRoundRect(6, y, CW - 12, h, BLACK, 8);
+	render.drawRoundRect(6, y, CW - 12, h, T.toast, 8);
 	lines.forEach((line, i) => render.drawText(line, font14b, WHITE, 14, y + 7 + i * font14b.height));
 }
 
 // Full-screen card: a coloured mark, a title and how to fix it.
 function drawCard(color, mark, title, body, actions) {
 	const width = actions.some(Boolean) ? CW : W; // no action bar when no button does anything
-	render.fillRectangle(WHITE, 0, 0, width, H);
+	render.fillRectangle(T.bg, 0, 0, width, H);
 	render.drawRoundRect(PAD, 16, 36, 36, color, 18);
 	render.drawText(mark, font24b, WHITE, PAD + 18 - render.getTextWidth(mark, font24b) / 2, 18);
 	let y = 60;
 	for (const line of wrap(title, font24b, width - 2 * PAD)) {
-		render.drawText(line, font24b, color, PAD, y);
+		render.drawText(line, font24b, ink(color), PAD, y);
 		y += font24b.height;
 	}
 	y += 4;
 	for (const line of wrap(body, font18, width - 2 * PAD)) {
 		if (y > H - font18.height) break;
-		render.drawText(line, font18, TEXT, PAD, y);
+		render.drawText(line, font18, T.text, PAD, y);
 		y += font18.height;
 	}
 	if (width === CW) drawActionBar(...actions);
 }
 
-// The chat picker: Puck's current chat or a new one.
+// The chat picker: Puck's current chat or a new one, and below them the theme.
 function drawChooser() {
-	render.fillRectangle(WHITE, 0, 0, CW, H);
+	render.fillRectangle(T.bg, 0, 0, CW, H);
 	render.fillRectangle(BLUE, 0, 0, CW, HEADER);
 	render.drawText("Send to", font18b, WHITE, PAD, 4);
 	const rows = [
@@ -326,13 +345,30 @@ function drawChooser() {
 		const h = font18b.height + subLines.length * font14.height + 14;
 		const on = ui.chooser.sel === i;
 		if (on) render.drawRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, BLUE, 6);
-		else render.frameRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, LINE, 6);
-		render.drawText(title, font18b, on ? WHITE : TEXT, PAD + 6, y + 5);
-		subLines.forEach((line, j) => render.drawText(line, font14, on ? WHITE : MUTED, PAD + 6,
+		else render.frameRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, T.line, 6);
+		render.drawText(title, font18b, on ? WHITE : T.text, PAD + 6, y + 5);
+		subLines.forEach((line, j) => render.drawText(line, font14, on ? WHITE : T.muted, PAD + 6,
 			y + 5 + font18b.height + j * font14.height));
 		y += h + 8;
 	});
-	drawActionBar(ui.chooser.sel > 0 ? "up" : null, "check", ui.chooser.sel < 1 ? "down" : null);
+	// A setting, not a destination: one compact row that SELECT flips in place.
+	const on = ui.chooser.sel === THEME_ROW;
+	const h = font18b.height + 8;
+	const value = themeName === "dark" ? "Dark" : "Light";
+	if (on) render.drawRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, BLUE, 6);
+	render.drawText("Theme", font18b, on ? WHITE : T.muted, PAD + 6, y + 3);
+	render.drawText(value, font18, on ? WHITE : T.muted, CW - PAD - 4 - render.getTextWidth(value, font18), y + 3);
+	drawActionBar(ui.chooser.sel > 0 ? "up" : null, "check", ui.chooser.sel < THEME_ROW ? "down" : null);
+}
+
+const THEME_ROW = 2;
+
+function toggleTheme() {
+	themeName = themeName === "dark" ? "light" : "dark";
+	T = THEMES[themeName];
+	localStorage.setItem("theme", themeName);
+	relayout(false); // laid-out text carries its colour
+	draw();
 }
 
 function draw() {
@@ -590,7 +626,7 @@ const STEP = VIEW_H - font18.height * 2;
 
 function move(dir) {
 	if (ui.chooser) {
-		ui.chooser.sel = Math.max(0, Math.min(1, ui.chooser.sel + dir));
+		ui.chooser.sel = Math.max(0, Math.min(THEME_ROW, ui.chooser.sel + dir));
 		return draw();
 	}
 	if (view() === "card") return;
@@ -599,6 +635,7 @@ function move(dir) {
 
 function select() {
 	if (ui.chooser) {
+		if (ui.chooser.sel === THEME_ROW) return toggleTheme();
 		const mode = ui.chooser.sel === 0 ? "send" : "new";
 		closeChooser();
 		return dictate(mode);
