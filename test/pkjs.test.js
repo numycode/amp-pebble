@@ -1,5 +1,5 @@
 // Runs src/pkjs/index.js against a fake PebbleKit JS host: what reaches the watch for a source
-// update, and that a watch command invokes the plugin once. Run with: node --test test/
+// update, and that a watch command invokes the plugin once. Run with: node --test test/*.test.js
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');

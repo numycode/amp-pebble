@@ -1,5 +1,5 @@
 // Runs src/plugin/index.js against a fake Pebble host and a fake Puck, so the send and poll
-// logic is checked without sending real messages. Run with: node --test test/
+// logic is checked without sending real messages. Run with: node --test test/*.test.js
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');

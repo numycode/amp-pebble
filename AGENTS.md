@@ -23,7 +23,7 @@ Hard constraints:
 
 ## Current state (2026-11-29, read first)
 
-- **Published:** version 1.0.0 is live and Listed at https://apps.repebble.com/1e486cf97e8d4072911473a1 (app id `1e486cf97e8d4072911473a1`, uuid `ca09a474-73e1-4b70-81b5-bdf26e63bd74`, never change it). Category "Tools & Utilities, AI Agents". Developer profile name "numycode" (the profile `pebble publish` created had an empty name, so the listing said "Unknown" until the owner set it in the Developer Dashboard). The only workflow is `.github/workflows/publish.yml` (manual publish, see Next release); checks are `node --test test/` (25 tests) and `pebble build`.
+- **Published:** version 1.0.0 is live and Listed at https://apps.repebble.com/1e486cf97e8d4072911473a1 (app id `1e486cf97e8d4072911473a1`, uuid `ca09a474-73e1-4b70-81b5-bdf26e63bd74`, never change it). Category "Tools & Utilities, AI Agents". Developer profile name "numycode" (the profile `pebble publish` created had an empty name, so the listing said "Unknown" until the owner set it in the Developer Dashboard). The only workflow is `.github/workflows/publish.yml` (manual publish, see Next release); checks are `node --test test/*.test.js` (25 tests) and `pebble build`.
 - **Steps 0 to 6 are done.** Verified on the owner's iPhone and watch: token entry, dictation and send, inline and polled replies, long replies, a question closing within about 5 s of answering in Amp, the chat picker, New chat, BACK and the dark theme (build 0eddf0d). Agent Chat sends through `send_to_agent`.
 - **1.0.1, ready to ship (not yet published):** `package.json` is at 1.0.1. New since 1.0.0: BACK on the main screen exits, a Settings screen below Ready (Theme moved there from the picker), Back to Ready under a finished reply (plugin `clear` action), and no reply flash after Back to Ready. Owner tested the 1.0.1 sideload on the iPhone and watch: "it worked perfectly"; after the flash fix, "flash is gone now" (2026-11-29).
 - **Sideloading wipes the token when switching builds (owner-reported, 2026-11-29):** installing a dev (sideloaded) build over the store release, or the store release over a dev build, deletes the plugin's `Pebble.secureStorage` token; the owner attributes it to a Pebble app security feature. Installing the same kind of build over itself keeps it. So after a sideload test, re-enter the token, and again when going back to the store build. Store-to-store updates (1.0.0 to 1.0.1) are expected to keep it; not checked yet.
@@ -217,7 +217,7 @@ pebble emu-button click select --emulator emery --vnc
 pebble screenshot --no-open --emulator emery --vnc out.png
 pebble transcribe "hello"                          # fake dictation result
 pebble kill && pebble wipe                         # emulator in a strange state
-node --test test/                                  # plugin logic against a fake Puck; no network
+node --test test/*.test.js                                  # plugin logic against a fake Puck; no network
 AMP_PUCK_TOKEN=... python3 -I tools/seed-emulator-token.py   # emulator only; never prints the token
 ```
 

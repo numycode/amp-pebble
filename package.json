@@ -6,7 +6,7 @@
   "private": true,
   "dependencies": {},
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/*.test.js"
   },
   "pebble": {
     "displayName": "Amp",

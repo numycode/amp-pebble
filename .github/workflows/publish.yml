@@ -33,9 +33,11 @@ jobs:
       - name: Install pebble-tool and SDK
         run: |
           uv tool install --python 3.13 pebble-tool==5.3.0
+          export PATH="$(uv tool dir --bin):$PATH"
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
           pebble sdk install 4.44
       - name: Test
-        run: node --test test/
+        run: node --test test/*.test.js
       - name: Build
         run: |
           pebble build
