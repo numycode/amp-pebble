@@ -12,8 +12,8 @@
 //   answers in Amp the question closes back to the ready screen; Puck's next reply isn't shown.
 // - Full-screen cards for what the user has to fix: no token, a denied permission.
 // - SELECT opens a chat picker, as Agent Chat does: Puck's current chat (labelled with your last
-//   message) or a new chat. Puck can't send to older chats. BACK closes the picker. Its last row
-//   switches between the light and dark theme.
+//   message) or a new chat. Puck can't send to older chats. Its last row switches between the
+//   light and dark theme. BACK on the main screen opens the same picker; BACK there exits.
 // - Short vibration when Amp answers, double when it asks.
 // - The last view is kept on the watch, so reopening the app shows it straight away.
 import Poco from "commodetto/Poco";
@@ -335,6 +335,10 @@ function drawChooser() {
 	render.fillRectangle(T.bg, 0, 0, CW, H);
 	render.fillRectangle(BLUE, 0, 0, CW, HEADER);
 	render.drawText("Send to", font18b, WHITE, PAD, 4);
+	if (ui.chooser.viaBack) {
+		const hint = "BACK exits";
+		render.drawText(hint, font14, WHITE, CW - PAD - render.getTextWidth(hint, font14), 9);
+	}
 	const rows = [
 		["Current chat", model.sent ? "Last: " + model.sent : "Continue your Amp chat"],
 		["New chat", "Start a fresh conversation"],
@@ -600,20 +604,23 @@ function dictate(mode) {
 	}
 }
 
-// BACK only belongs to the app while the chat picker is open; otherwise it exits as usual.
-let backButton = null;
-
-function openChooser() {
-	ui.chooser = { sel: 0 };
-	backButton = new Button({ types: ["back"], onPush(down) { if (down) closeChooser(); } });
+// BACK works as in Agent Chat: from the main screen it opens the picker, and BACK there exits.
+// A picker opened with SELECT closes on BACK instead. The exit goes wherever PebbleOS sends it
+// (the menu if the app was opened from the menu, otherwise the watchface).
+function openChooser(viaBack) {
+	ui.chooser = { sel: 0, viaBack };
 	draw();
 }
 
 function closeChooser() {
 	ui.chooser = null;
-	if (backButton) backButton.close();
-	backButton = null;
 	draw();
+}
+
+function back() {
+	if (ui.chooser && !ui.chooser.viaBack) return closeChooser();
+	if (ui.chooser || view() === "card") return watch.exit();
+	openChooser(true);
 }
 
 function scrollBy(dy) {
@@ -638,19 +645,30 @@ function select() {
 		if (ui.chooser.sel === THEME_ROW) return toggleTheme();
 		const mode = ui.chooser.sel === 0 ? "send" : "new";
 		closeChooser();
-		return dictate(mode);
+		return busy() || dictate(mode);
 	}
 	if (model.state === "no_token") return;
 	if (model.state === "denied") return dictate("send");
-	if (view() === "question") return toast("Answer this in Amp on your phone.");
-	if (PENDING[model.state]) return toast("Amp is still working. Wait for its reply first.");
-	openChooser();
+	if (!busy()) openChooser(false);
+}
+
+// While Amp is working or asking, nothing new can be sent; says why. Returns true then.
+function busy() {
+	if (view() === "question") return toast("Answer this in Amp on your phone."), true;
+	if (PENDING[model.state]) return toast("Amp is still working. Wait for its reply first."), true;
+	return false;
 }
 
 new Button({
 	types: ["up", "down"],
 	single: { repeat: 150 },
 	onPush(down, type) { if (down) move(type === "up" ? -1 : 1); },
+});
+
+new Button({
+	types: ["back"],
+	single: true,
+	onPush(down) { if (down) back(); },
 });
 
 new Button({
