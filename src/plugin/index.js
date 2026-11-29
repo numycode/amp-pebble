@@ -226,9 +226,20 @@ async function sendToAgent(args, respond) {
 // Puck holds the message and delivers it after the next one, out of context (AGENTS.md ledger).
 // Questions are answered in Amp.
 
+// Read-only: checks Puck for a pending reply or an open question, then asks subscribers to
+// re-read amp/puck. PKJS calls it on its own timer, because the phone does not re-read sources
+// as often as suggestedRefreshIntervalSec asks (the emulator does).
+async function refresh(respond) {
+  var token = await Pebble.secureStorage.getItem(TOKEN_KEY);
+  if (!token) return respond.error('AUTH_REQUIRED', 'Add your Amp token in the settings page first.');
+  var state = await refreshPuck(loadState(), token);
+  respond.ok({ text: state.status, refreshed: ['amp/puck'] });
+}
+
 Pebble.registerActionHandler(async function (request, respond) {
   var args = request.args || {};
   try {
+    if (request.action === 'refresh') return await refresh(respond);
     if (request.action === 'send_to_agent') return await sendToAgent(args, respond);
     respond.error('INVALID_REQUEST', 'Unknown action ' + request.action);
   } catch (e) {

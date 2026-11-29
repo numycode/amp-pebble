@@ -32,7 +32,8 @@ function phone({ refuse = 0 } = {}) {
   vm.runInNewContext(SCRIPT, sandbox);
   listeners.ready();
   const flush = () => { while (timers.length) timers.shift()(); };
-  return { sent, invoked, flush, data: (props) => source.onData({ instances: [{ properties: props }] }),
+  const tick = async () => { const due = timers.splice(0); due.forEach((fn) => fn()); await new Promise((r) => setImmediate(r)); };
+  return { sent, invoked, flush, tick, data: (props) => source.onData({ instances: [{ properties: props }] }),
     command: (payload) => listeners.appmessage({ payload }) };
 }
 
@@ -87,4 +88,20 @@ test('a dictated message invokes send_to_agent once; "new" asks for a new conver
     ['send_to_agent', { message: 'hello' }],
     ['send_to_agent', { message: 'fresh start', chat_id: 'new' }],
   ]);
+});
+
+test('while a question is open PKJS keeps asking the plugin to re-check, and stops once it closes', async () => {
+  const p = phone();
+  p.data({ state: long('waiting_for_user'), question: long('Yes or no?'), choices: long('Yes\nNo') });
+  await p.tick();
+  await p.tick();
+  const refreshes = () => p.invoked.filter((c) => c.action === 'refresh').length;
+  assert.strictEqual(refreshes(), 2);
+  p.data({ state: long('answered') });
+  await p.tick();
+  await p.tick();
+  assert.strictEqual(refreshes(), 2); // a poll already scheduled sees the question closed and skips
+  p.data({ state: long('replied'), reply: long('pong') });
+  await p.tick();
+  assert.strictEqual(refreshes(), 2);
 });

@@ -137,6 +137,32 @@ function push(view, force) {
 function update(view, force) {
   lastView = view;
   push(view, force);
+  schedulePoll();
+}
+
+// While a reply is pending or a question is open, ask the plugin to re-check Puck every few
+// seconds. The phone re-reads sources far less often than the emulator, so this can't be left
+// to suggestedRefreshIntervalSec. Reads only; never while our own send is in flight.
+var POLLED = { sending: true, queued: true, working: true, waiting_for_user: true };
+var POLL_MS = 5000;
+var pollTimer = null;
+var polling = false;
+var sendInFlight = false;
+
+function schedulePoll() {
+  if (pollTimer || !lastView || !POLLED[lastView.state]) return;
+  pollTimer = setTimeout(function () { pollTimer = null; poll(); }, POLL_MS);
+}
+
+function poll() {
+  if (polling || sendInFlight || !lastView || !POLLED[lastView.state]) return schedulePoll();
+  polling = true;
+  function done(result) {
+    polling = false;
+    if (result && !result.ok) console.log('refresh: ' + result.code);
+    schedulePoll();
+  }
+  Pebble.invokeAction({ plugin: PLUGIN, action: 'refresh', args: {} }).then(done, function () { done(null); });
 }
 
 Pebble.addEventListener('ready', function () {
@@ -168,7 +194,9 @@ function invoke(action, args) {
   update({ state: 'sending', sent: plain(args.message), sentAt: Date.now() / 1000,
     choices: '', body: '' });
   // Never retried here: a retry can deliver the message twice.
+  sendInFlight = true;
   Pebble.invokeAction({ plugin: PLUGIN, action: action, args: args }).then(function (result) {
+    sendInFlight = false;
     console.log(action + ': ' + (result.ok ? 'ok' : result.code));
     if (result.ok) return;
     if (result.code === 'PERMISSION_DENIED') {
@@ -178,6 +206,7 @@ function invoke(action, args) {
       toWatch({ TOAST: clipBytes(plain(result.message || result.code), FIELD_BYTES) });
     }
   }, function (err) {
+    sendInFlight = false;
     toWatch({ TOAST: 'Could not reach the plugin: ' + (err && (err.code || err.message) || err) });
   });
 }
@@ -187,6 +216,7 @@ Pebble.addEventListener('appmessage', function (e) {
   var text = String(e.payload.TEXT || '').trim();
   if (cmd === 'hello') {
     if (lastView) push(lastView, true);
+    poll(); // the watch was away (dictation, another app): catch up now
   } else if ((cmd === 'send' || cmd === 'new') && text) {
     var args = { message: text };
     if (cmd === 'new') args.chat_id = 'new';

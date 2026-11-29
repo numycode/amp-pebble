@@ -92,6 +92,12 @@
       ],
       "actions": [
         {
+          "name": "refresh",
+          "description": "Check Amp Puck for the reply to the last message, or whether its question was answered, and update amp/puck. Reads only; sends nothing.",
+          "parameters": { "type": "object", "properties": {}, "additionalProperties": false },
+          "targets": ["amp/puck"]
+        },
+        {
           "name": "send_to_agent",
           "description": "Send a message to the user's current Amp Puck conversation. Puck can start agents, so send only what the user asked to send. Returns Puck's reply or question when it comes back within a few seconds; otherwise the reply appears later in amp/puck. Never retry automatically: a retry can deliver the message twice.",
           "parameters": {
