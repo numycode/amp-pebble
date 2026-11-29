@@ -43,6 +43,7 @@ const LINE = c(0xaaaaaa), GREY = c(0x555555), BLUE = c(0x0055aa), GREEN = c(0x00
 const ORANGE = c(0xff5500), RED = c(0xaa0000);
 
 const PENDING = { sending: true, queued: true, working: true };
+const POLL_MS = 5000;
 const STATES = {
 	loading: ["Connecting", GREY],
 	idle: ["Ready", GREY],
@@ -84,6 +85,7 @@ const ui = {
 	toastTimer: null,
 	phase: 0,
 	ticker: null,
+	poller: null,
 };
 
 // ---------------------------------------------------------------- text layout
@@ -358,6 +360,23 @@ function updateTicker() {
 		clearInterval(ui.ticker);
 		ui.ticker = null;
 	}
+	// While a reply is pending or a question is open, nudge the phone to re-check Puck. The watch
+	// drives this because timers in the phone's JavaScript don't run while iOS has the Pebble app
+	// in the background (a message from the watch still wakes it).
+	const poll = connected && (PENDING[model.state] || model.state === "waiting_for_user");
+	if (poll && !ui.poller) ui.poller = setInterval(nudge, POLL_MS);
+	if (!poll && ui.poller) {
+		clearInterval(ui.poller);
+		ui.poller = null;
+	}
+}
+
+// Never replaces a queued command (a send waiting for the channel would be lost).
+function nudge() {
+	if (!writable || queued) return;
+	try {
+		message.write(new Map([["CMD", "poll"]]));
+	} catch (e) {}
 }
 
 function toast(text) {

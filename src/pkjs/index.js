@@ -14,6 +14,15 @@ var MAX_BODY_CHARS = 1500;
 // App messages go one at a time: a second send while one is in flight is refused.
 var outbox = [];
 var sending = false;
+var retry = null; // the pending retry; also run early by any message from the watch, in case
+                  // iOS holds back this timer while the Pebble app is in the background
+
+function retryNow() {
+  if (!retry) return;
+  var go = retry;
+  retry = null;
+  go();
+}
 
 function pump() {
   if (sending || !outbox.length) return;
@@ -27,7 +36,8 @@ function pump() {
     console.log('watch refused an update (try ' + entry.tries + ')');
     if (entry.tries < 4) {
       outbox.unshift(entry);
-      setTimeout(next, 400 * entry.tries);
+      retry = next;
+      setTimeout(retryNow, 400 * entry.tries);
     } else {
       console.log('watch did not take an update; resending on the next refresh');
       lastSignature = null;
@@ -137,30 +147,22 @@ function push(view, force) {
 function update(view, force) {
   lastView = view;
   push(view, force);
-  schedulePoll();
 }
 
-// While a reply is pending or a question is open, ask the plugin to re-check Puck every few
-// seconds. The phone re-reads sources far less often than the emulator, so this can't be left
-// to suggestedRefreshIntervalSec. Reads only; never while our own send is in flight.
+// Asks the plugin to re-check Puck while a reply is pending or a question is open. The watch
+// sends CMD "poll" every few seconds for this: the phone re-reads sources far less often than
+// the emulator, and timers here don't run while iOS has the Pebble app in the background.
+// Reads only; never while our own send is in flight.
 var POLLED = { sending: true, queued: true, working: true, waiting_for_user: true };
-var POLL_MS = 5000;
-var pollTimer = null;
 var polling = false;
 var sendInFlight = false;
 
-function schedulePoll() {
-  if (pollTimer || !lastView || !POLLED[lastView.state]) return;
-  pollTimer = setTimeout(function () { pollTimer = null; poll(); }, POLL_MS);
-}
-
 function poll() {
-  if (polling || sendInFlight || !lastView || !POLLED[lastView.state]) return schedulePoll();
+  if (polling || sendInFlight || !lastView || !POLLED[lastView.state]) return;
   polling = true;
   function done(result) {
     polling = false;
     if (result && !result.ok) console.log('refresh: ' + result.code);
-    schedulePoll();
   }
   Pebble.invokeAction({ plugin: PLUGIN, action: 'refresh', args: {} }).then(done, function () { done(null); });
 }
@@ -212,11 +214,14 @@ function invoke(action, args) {
 }
 
 Pebble.addEventListener('appmessage', function (e) {
+  retryNow(); // the watch is listening now
   var cmd = e.payload.CMD;
   var text = String(e.payload.TEXT || '').trim();
   if (cmd === 'hello') {
     if (lastView) push(lastView, true);
     poll(); // the watch was away (dictation, another app): catch up now
+  } else if (cmd === 'poll') {
+    poll();
   } else if ((cmd === 'send' || cmd === 'new') && text) {
     var args = { message: text };
     if (cmd === 'new') args.chat_id = 'new';

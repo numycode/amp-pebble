@@ -90,18 +90,29 @@ test('a dictated message invokes send_to_agent once; "new" asks for a new conver
   ]);
 });
 
-test('while a question is open PKJS keeps asking the plugin to re-check, and stops once it closes', async () => {
+test('the watch\'s poll asks the plugin to re-check only while a question is open or a reply pending', async () => {
   const p = phone();
-  p.data({ state: long('waiting_for_user'), question: long('Yes or no?'), choices: long('Yes\nNo') });
-  await p.tick();
-  await p.tick();
   const refreshes = () => p.invoked.filter((c) => c.action === 'refresh').length;
-  assert.strictEqual(refreshes(), 2);
-  p.data({ state: long('answered') });
-  await p.tick();
-  await p.tick();
-  assert.strictEqual(refreshes(), 2); // a poll already scheduled sees the question closed and skips
   p.data({ state: long('replied'), reply: long('pong') });
+  p.command({ CMD: 'poll' });
+  assert.strictEqual(refreshes(), 0);
+  p.data({ state: long('waiting_for_user'), question: long('Yes or no?'), choices: long('Yes\nNo') });
+  p.command({ CMD: 'poll' });
+  p.command({ CMD: 'poll' }); // one refresh at a time
+  assert.strictEqual(refreshes(), 1);
   await p.tick();
+  p.command({ CMD: 'poll' });
   assert.strictEqual(refreshes(), 2);
+  await p.tick();
+  p.data({ state: long('answered') });
+  p.command({ CMD: 'poll' });
+  assert.strictEqual(refreshes(), 2);
+});
+
+test('a refused update is retried as soon as the watch sends anything, without waiting for the timer', () => {
+  const p = phone({ refuse: 1 });
+  p.data({ state: long('replied'), reply: long('pong') });
+  assert.strictEqual(p.sent.length, 0);
+  p.command({ CMD: 'poll' }); // timers never run in this test
+  assert.deepStrictEqual(p.sent.map((m) => m.STATE || m.BODY), ['replied', 'pong']);
 });
