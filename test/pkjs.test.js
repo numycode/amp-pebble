@@ -138,3 +138,19 @@ test('a refused update is retried as soon as the watch sends anything, without w
   p.command({ CMD: 'poll' }); // timers never run in this test
   assert.deepStrictEqual(p.sent.map((m) => m.STATE || m.BODY), ['replied', 'pong']);
 });
+
+test('a source read from before Back to Ready does not flash the reply; a later send still shows', () => {
+  const p = phone();
+  const now = Math.floor(Date.now() / 1000);
+  const stamp = (s) => ({ timestamp: { value: s } });
+  const old = { state: long('replied'), sent: long('question'), reply: long('reply'), updated: stamp(now - 30) };
+  p.data(old);
+  p.command({ CMD: 'clear' });
+  p.data(old); // read before the plugin cleared, landing after
+  p.data({ state: long('idle'), updated: stamp(now) });
+  // A send from another app (Agent Chat, Index) after the clear still reaches the watch.
+  p.data({ state: long('replied'), sent: long('other'), reply: long('later'), updated: stamp(now + 2) });
+  assert.deepStrictEqual(p.sent.map((m) => m.STATE || m.BODY).filter(Boolean),
+    ['replied', 'reply', 'idle', 'replied', 'later']);
+  assert.deepStrictEqual(p.invoked.map((c) => c.action), ['clear']);
+});

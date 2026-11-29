@@ -168,6 +168,7 @@ var POLLED = { sending: true, queued: true, working: true, waiting_for_user: tru
 var polling = false;
 var sendInFlight = false;
 var sentSince = 0; // seconds; when this app last sent, so older source data is stale
+var clearedAt = 0; // seconds; when the watch went back to Ready, so older source data is stale
 
 function poll() {
   if (polling || sendInFlight || !lastView || !POLLED[lastView.state]) return;
@@ -190,6 +191,10 @@ Pebble.addEventListener('ready', function () {
       var view = viewFrom(p);
       // A read that started before our send can land after it; don't show the old message again.
       if (sentSince && view.sentAt && view.sentAt < Math.floor(sentSince)) return;
+      // Nor the reply the watch just put away (Back to Ready): a read that started before the
+      // plugin cleared it can land after, and flashed the reply on the watch.
+      var updated = prop(p, 'updated', 'timestamp');
+      if (clearedAt && view.state !== 'idle' && updated && updated <= Math.floor(clearedAt)) return;
       update(view);
     },
     onError: function (err) {
@@ -243,9 +248,13 @@ Pebble.addEventListener('appmessage', function (e) {
     poll();
   } else if (cmd === 'clear') {
     // Back to Ready: shown at once; the plugin's idle state follows.
+    clearedAt = Date.now() / 1000;
     update({ state: 'idle', sent: '', choices: '', body: '' });
     Pebble.invokeAction({ plugin: PLUGIN, action: 'clear', args: {} }).then(function (result) {
-      if (!result.ok) console.log('clear: ' + result.code);
+      if (result.ok) return;
+      console.log('clear: ' + result.code);
+      clearedAt = 0; // the plugin kept its state (Amp isn't done): show it on the next read
+      lastSignature = null;
     }, function () {});
   } else if ((cmd === 'send' || cmd === 'new') && text) {
     var args = { message: text };
