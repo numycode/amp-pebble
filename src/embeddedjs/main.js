@@ -416,7 +416,10 @@ function updateTicker() {
 	// While a reply is pending or a question is open, nudge the phone to re-check Puck. The watch
 	// drives this because timers in the phone's JavaScript don't run while iOS has the Pebble app
 	// in the background (a message from the watch still wakes it).
-	const poll = connected && (PENDING[model.state] || model.state === "waiting_for_user");
+	// Also until the phone's first full state arrives: at launch both it and the reply to "hello"
+	// can land while the app is still starting and be lost, and the phone doesn't resend what it
+	// thinks the watch already has (emulator, 2026-11-29).
+	const poll = connected && (!fresh || PENDING[model.state] || model.state === "waiting_for_user");
 	if (poll && !ui.poller) ui.poller = setInterval(nudge, POLL_MS);
 	if (!poll && ui.poller) {
 		clearInterval(ui.poller);
@@ -428,7 +431,7 @@ function updateTicker() {
 function nudge() {
 	if (!writable || queued) return;
 	try {
-		message.write(new Map([["CMD", "poll"]]));
+		message.write(new Map([["CMD", fresh ? "poll" : "hello"]]));
 	} catch (e) {}
 }
 
@@ -534,6 +537,7 @@ function apply(meta, body) {
 	model.choices = meta.choices;
 	if (PENDING[meta.state]) model.since = Date.now() - meta.age * 1000;
 	fresh = true;
+	updateTicker(); // stops asking for the full state
 	if (!changed) return;
 	// Only a preview for the next launch, until the phone resends everything. The watch's storage
 	// file holds about 8 kB, and a 4000-character reply made the write throw.
