@@ -84,6 +84,7 @@ const ui = {
 	toast: null,
 	toastTimer: null,
 	phase: 0,
+	repaint: 0, // ticks left that redraw the whole screen instead of the header
 	ticker: null,
 	poller: null,
 };
@@ -211,7 +212,7 @@ function drawHeader() {
 	render.fillRectangle(color, 0, 0, CW, HEADER);
 	render.drawText(label, font18b, WHITE, PAD, 4);
 	if (connected && PENDING[model.state]) {
-		const secs = Math.floor((Date.now() - model.since) / 1000);
+		const secs = Math.max(0, Math.floor((Date.now() - model.since) / 1000));
 		const t = secs < 60 ? secs + "s" : Math.floor(secs / 60) + "m";
 		render.drawText(t, font14, WHITE, CW - PAD - render.getTextWidth(t, font14), 9);
 		// Indeterminate progress: a short bar sweeping along the bottom of the header.
@@ -347,6 +348,10 @@ function draw() {
 // Cheap redraw of the header only, for the progress sweep and the seconds counter.
 function tick() {
 	ui.phase += 1;
+	if (ui.repaint > 0) {
+		ui.repaint -= 1;
+		return draw();
+	}
 	if (ui.chooser || view() === "card") return;
 	render.begin(0, 0, CW, HEADER);
 	drawHeader();
@@ -502,7 +507,20 @@ const dictation = new Dictation({
 	byteLength: 512,
 	onReadable() {
 		const text = String(this.read()).trim();
-		if (text) write(new Map([["CMD", dictateAs], ["TEXT", text]]));
+		if (!text) return;
+		write(new Map([["CMD", dictateAs], ["TEXT", text]]));
+		// Show the send at once, so the old reply doesn't flash up when dictation closes.
+		model.state = "sending";
+		model.sent = text;
+		model.body = "";
+		model.choices = [];
+		model.since = Date.now();
+		// Draws while the confirm screen slides away are lost, and didFocus doesn't fire after
+		// it (emulator), so the ticker repaints everything for the first second.
+		ui.repaint = 10;
+		relayout(true);
+		updateTicker();
+		draw();
 	},
 	// The system shows its own dialog for most failures; this makes sure SELECT is never silent.
 	onError(e) {

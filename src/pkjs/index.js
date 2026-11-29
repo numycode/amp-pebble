@@ -156,6 +156,7 @@ function update(view, force) {
 var POLLED = { sending: true, queued: true, working: true, waiting_for_user: true };
 var polling = false;
 var sendInFlight = false;
+var sentSince = 0; // seconds; when this app last sent, so older source data is stale
 
 function poll() {
   if (polling || sendInFlight || !lastView || !POLLED[lastView.state]) return;
@@ -174,7 +175,11 @@ Pebble.addEventListener('ready', function () {
     item: 'puck',
     onData: function (envelope) {
       var p = envelope.instances[0] && envelope.instances[0].properties;
-      if (p) update(viewFrom(p));
+      if (!p) return;
+      var view = viewFrom(p);
+      // A read that started before our send can land after it; don't show the old message again.
+      if (sentSince && view.sentAt && view.sentAt < Math.floor(sentSince)) return;
+      update(view);
     },
     onError: function (err) {
       // Errors are usually transient (the next refresh may work); only permissions need the user.
@@ -193,7 +198,8 @@ Pebble.addEventListener('ready', function () {
 function invoke(action, args) {
   denied = false;
   // Show the send straight away; the plugin's own state follows within a refresh.
-  update({ state: 'sending', sent: plain(args.message), sentAt: Date.now() / 1000,
+  sentSince = Date.now() / 1000;
+  update({ state: 'sending', sent: plain(args.message), sentAt: sentSince,
     choices: '', body: '' });
   // Never retried here: a retry can deliver the message twice.
   sendInFlight = true;
@@ -201,6 +207,7 @@ function invoke(action, args) {
     sendInFlight = false;
     console.log(action + ': ' + (result.ok ? 'ok' : result.code));
     if (result.ok) return;
+    sentSince = 0; // the plugin may not have recorded the send; show whatever it has
     if (result.code === 'PERMISSION_DENIED') {
       denied = true;
       push(lastView, true);
@@ -209,6 +216,7 @@ function invoke(action, args) {
     }
   }, function (err) {
     sendInFlight = false;
+    sentSince = 0;
     toWatch({ TOAST: 'Could not reach the plugin: ' + (err && (err.code || err.message) || err) });
   });
 }

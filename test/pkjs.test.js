@@ -90,6 +90,18 @@ test('a dictated message invokes send_to_agent once; "new" asks for a new conver
   ]);
 });
 
+test('a source read older than our send does not bring the old reply back; the new one shows', () => {
+  const p = phone();
+  const now = Math.floor(Date.now() / 1000);
+  const stamp = (s) => ({ timestamp: { value: s } });
+  p.data({ state: long('replied'), sent: long('old question'), sent_at: stamp(now - 60), reply: long('old reply') });
+  p.command({ CMD: 'send', TEXT: 'new question' });
+  p.data({ state: long('replied'), sent: long('old question'), sent_at: stamp(now - 60), reply: long('old reply') });
+  p.data({ state: long('replied'), sent: long('new question'), sent_at: stamp(now + 1), reply: long('new reply') });
+  assert.deepStrictEqual(p.sent.map((m) => m.STATE || m.BODY).filter(Boolean),
+    ['replied', 'old reply', 'sending', 'replied', 'new reply']);
+});
+
 test('the watch\'s poll asks the plugin to re-check only while a question is open or a reply pending', async () => {
   const p = phone();
   const refreshes = () => p.invoked.filter((c) => c.action === 'refresh').length;
