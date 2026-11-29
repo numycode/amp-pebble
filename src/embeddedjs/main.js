@@ -13,7 +13,9 @@
 // - Full-screen cards for what the user has to fix: no token, a denied permission.
 // - SELECT opens a chat picker, as Agent Chat does: Puck's current chat (labelled with your last
 //   message) or a new chat. Puck can't send to older chats. Its last row switches between the
-//   light and dark theme. BACK on the main screen opens the same picker; BACK there exits.
+//   BACK closes the picker; on the main screen BACK exits.
+// - "Settings" with a down arrow sits at the bottom of the Ready screen; DOWN opens the settings
+//   screen (the light/dark theme), and UP or BACK there returns.
 // - Short vibration when Amp answers, double when it asks.
 // - The last view is kept on the watch, so reopening the app shows it straight away.
 import Poco from "commodetto/Poco";
@@ -43,7 +45,7 @@ const WHITE = c(0xffffff), BLACK = c(0x000000), TEXT = c(0x000000), MUTED = c(0x
 const LINE = c(0xaaaaaa), GREY = c(0x555555), BLUE = c(0x0055aa), GREEN = c(0x00aa55);
 const ORANGE = c(0xff5500), RED = c(0xaa0000);
 
-// Light and dark themes, picked in the SELECT picker and kept on the watch. Header bands, the
+// Light and dark themes, picked on the settings screen and kept on the watch. Header bands, the
 // marks on cards and the selected picker row keep their colours in both; ink() swaps a band
 // colour used as text for one that stays readable on black.
 // TODO: follow the watch's own Dark Mode (PebbleOS 4.47.1+, dark_mode_service_peek and
@@ -101,6 +103,8 @@ const ui = {
 	height: 0,
 	replyTop: 0,
 	chooser: null, // { sel } while the chat picker is open
+	settings: false, // the settings screen is open
+	hasSettings: false, // the main screen is Ready and offers Settings
 	toast: null,
 	toastTimer: null,
 	phase: 0,
@@ -171,7 +175,7 @@ function layoutConversation() {
 		y = 34;
 		if (model.state === "answered") y = addText(items, 10, "You answered Amp's question in Amp.", font14b, ink(GREEN)) + 10;
 		y = addText(items, y, "Press SELECT, pick a chat and speak to send a message to Amp.", font18, T.text);
-		return finish(items, y);
+		return finish(items, y, true);
 	}
 	if (model.sent) {
 		items.push({ lines: ["You"], font: font14b, color: T.muted, x: PAD, y });
@@ -207,9 +211,13 @@ function layoutQuestion() {
 	return finish(items, y);
 }
 
-function finish(items, height) {
+// The "Settings" entry at the bottom of the Ready screen.
+const FOOTER = font18b.height + 18;
+
+function finish(items, height, settings = false) {
 	ui.items = items;
-	ui.height = height + 6;
+	ui.hasSettings = settings;
+	ui.height = settings ? Math.max(height + 6, VIEW_H - FOOTER) + FOOTER : height + 6;
 	return items;
 }
 
@@ -249,10 +257,10 @@ function drawHeader() {
 	}
 }
 
-function chevron(cx, cy, up) {
+function chevron(cx, cy, up, color = WHITE) {
 	const d = up ? -1 : 1;
-	render.drawLine(cx - 6, cy - 3 * d, cx, cy + 3 * d, WHITE, 3);
-	render.drawLine(cx, cy + 3 * d, cx + 6, cy - 3 * d, WHITE, 3);
+	render.drawLine(cx - 6, cy - 3 * d, cx, cy + 3 * d, color, 3);
+	render.drawLine(cx, cy + 3 * d, cx + 6, cy - 3 * d, color, 3);
 }
 
 function icon(name, cx, cy) {
@@ -293,6 +301,12 @@ function drawContent() {
 			render.drawText(item.lines[i], item.font, item.color, item.x, y);
 		}
 	}
+	const footer = top + ui.height - FOOTER;
+	if (ui.hasSettings && footer < H) {
+		const label = "Settings";
+		render.drawText(label, font18b, T.muted, (CW - render.getTextWidth(label, font18b)) / 2, footer);
+		chevron(CW / 2, footer + font18b.height + 6, false, T.muted);
+	}
 	// Where you are in a long reply.
 	if (ui.height > VIEW_H) {
 		const h = Math.max(16, Math.round(VIEW_H * VIEW_H / ui.height));
@@ -330,7 +344,7 @@ function drawCard(color, mark, title, body, actions) {
 	if (width === CW) drawActionBar(...actions);
 }
 
-// The chat picker: Puck's current chat or a new one, and below them the theme.
+// The chat picker: Puck's current chat or a new one.
 function drawChooser() {
 	render.fillRectangle(T.bg, 0, 0, CW, H);
 	render.fillRectangle(BLUE, 0, 0, CW, HEADER);
@@ -351,17 +365,22 @@ function drawChooser() {
 			y + 5 + font18b.height + j * font14.height));
 		y += h + 8;
 	});
-	// A setting, not a destination: one compact row that SELECT flips in place.
-	const on = ui.chooser.sel === THEME_ROW;
-	const h = font18b.height + 8;
-	const value = themeName === "dark" ? "Dark" : "Light";
-	if (on) render.drawRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, BLUE, 6);
-	render.drawText("Theme", font18b, on ? WHITE : T.muted, PAD + 6, y + 3);
-	render.drawText(value, font18, on ? WHITE : T.muted, CW - PAD - 4 - render.getTextWidth(value, font18), y + 3);
-	drawActionBar(ui.chooser.sel > 0 ? "up" : null, "check", ui.chooser.sel < THEME_ROW ? "down" : null);
+	drawActionBar(ui.chooser.sel > 0 ? "up" : null, "check", ui.chooser.sel < 1 ? "down" : null);
 }
 
-const THEME_ROW = 2;
+// Settings, below the main screen: one row, the theme, which SELECT flips in place.
+function drawSettings() {
+	render.fillRectangle(T.bg, 0, 0, CW, H);
+	render.fillRectangle(GREY, 0, 0, CW, HEADER);
+	render.drawText("Settings", font18b, WHITE, PAD, 4);
+	const y = HEADER + 10;
+	const h = font18b.height + 8;
+	const value = themeName === "dark" ? "Dark" : "Light";
+	render.drawRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, BLUE, 6);
+	render.drawText("Theme", font18b, WHITE, PAD + 6, y + 3);
+	render.drawText(value, font18, WHITE, CW - PAD - 4 - render.getTextWidth(value, font18), y + 3);
+	drawActionBar("up", "check", null);
+}
 
 function toggleTheme() {
 	themeName = themeName === "dark" ? "light" : "dark";
@@ -375,6 +394,8 @@ function draw() {
 	render.begin();
 	if (ui.chooser) {
 		drawChooser();
+	} else if (ui.settings && view() !== "card") {
+		drawSettings();
 	} else if (model.state === "no_token") {
 		drawCard(BLUE, "+", "Connect Amp",
 			"On your phone, open the Pebble app, then Apps, Plugins, Amp, Settings, and add your Amp access token.",
@@ -387,7 +408,7 @@ function draw() {
 		drawContent(); // first, so text scrolled under the header is covered by it
 		drawHeader();
 		const select = connected && !PENDING[model.state] && view() !== "question" ? "mic" : null;
-		drawActionBar(ui.scroll > 0 ? "up" : null, select, ui.scroll < maxScroll() ? "down" : null);
+		drawActionBar(ui.scroll > 0 ? "up" : null, select, ui.hasSettings || ui.scroll < maxScroll() ? "down" : null);
 		drawToast();
 	}
 	render.end();
@@ -400,7 +421,7 @@ function tick() {
 		ui.repaint -= 1;
 		return draw();
 	}
-	if (ui.chooser || view() === "card") return;
+	if (ui.chooser || ui.settings || view() === "card") return;
 	render.begin(0, 0, CW, HEADER);
 	drawHeader();
 	render.end();
@@ -604,11 +625,10 @@ function dictate(mode) {
 	}
 }
 
-// BACK works as in Agent Chat: from the main screen it opens the picker, and BACK there exits.
-// A picker opened with SELECT closes on BACK instead. The exit goes wherever PebbleOS sends it
+// BACK closes the picker; anywhere else it exits. The exit goes wherever PebbleOS sends it
 // (the menu if the app was opened from the menu, otherwise the watchface).
-function openChooser(viaBack) {
-	ui.chooser = { sel: 0, viaBack };
+function openChooser() {
+	ui.chooser = { sel: 0 };
 	draw();
 }
 
@@ -617,10 +637,15 @@ function closeChooser() {
 	draw();
 }
 
+function showSettings(on) {
+	ui.settings = on;
+	draw();
+}
+
 function back() {
-	if (ui.chooser && !ui.chooser.viaBack) return closeChooser();
-	if (ui.chooser || view() === "card") return watch.exit();
-	openChooser(true);
+	if (ui.chooser) return closeChooser();
+	if (ui.settings && view() !== "card") return showSettings(false);
+	watch.exit();
 }
 
 function scrollBy(dy) {
@@ -633,23 +658,25 @@ const STEP = VIEW_H - font18.height * 2;
 
 function move(dir) {
 	if (ui.chooser) {
-		ui.chooser.sel = Math.max(0, Math.min(THEME_ROW, ui.chooser.sel + dir));
+		ui.chooser.sel = Math.max(0, Math.min(1, ui.chooser.sel + dir));
 		return draw();
 	}
 	if (view() === "card") return;
+	if (ui.settings) return dir < 0 && showSettings(false);
+	if (dir > 0 && ui.hasSettings && ui.scroll >= maxScroll()) return showSettings(true);
 	scrollBy(dir * STEP);
 }
 
 function select() {
 	if (ui.chooser) {
-		if (ui.chooser.sel === THEME_ROW) return toggleTheme();
 		const mode = ui.chooser.sel === 0 ? "send" : "new";
 		closeChooser();
 		return busy() || dictate(mode);
 	}
 	if (model.state === "no_token") return;
+	if (ui.settings && view() !== "card") return toggleTheme();
 	if (model.state === "denied") return dictate("send");
-	if (!busy()) openChooser(false);
+	if (!busy()) openChooser();
 }
 
 // While Amp is working or asking, nothing new can be sent; says why. Returns true then.
