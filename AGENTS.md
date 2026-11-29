@@ -276,7 +276,9 @@ Permission `reason` strings in `package.json` are part of the product's honesty 
 ## Rules for the agent
 
 - Do not publish, spend money, create credentials, or change permissions without explicit approval from the owner.
-- Before any emulator check that presses SELECT through dictation, remove the emulator token (`python3 -I tools/seed-emulator-token.py --remove`) or stub `send()`. On 2026-11-29 a dark-theme UI check skipped this and delivered an unapproved test message (\"Rename it to Puck Pocket\") to Puck's current conversation; Puck answered with a rate-limit error.
+- Ask the owner before any test sends a real message to Puck or another agent. This covers the emulator, scripts, and anything else that can reach a live conversation. Real test sends are fine once approved.
+- Real test sends use harmless text that asks for nothing, such as "Test message from the Pebble app, please ignore." Never send instructions or requests (such as "rename ..."): Puck may act on them and change things the owner doesn't want changed.
+- A UI check that goes through dictation without approval must not be able to send: stub `send()` in the plugin, or remove the emulator token (`python3 -I tools/seed-emulator-token.py --remove`). On 2026-11-29 a dark-theme UI check skipped this and, without asking, sent "Rename it to Puck Pocket" to Puck's current conversation.
 - Never ask for, print or commit a token. Run `pebble` with `env -u AMP_PUCK_TOKEN`: waf saves the full environment in `.lock-waf_*` files (gitignored, but plain text on disk). This happened once on 2026-11-28; the files were deleted and the pbw was checked clean. Tests read it from an environment variable or a private dialog. Never paste a token into a thread, command history or log.
 - Do not write the store listing text or create icons or other listing art.
 - Prefer small reversible steps. Say where each command runs (dev machine shell, emulator, phone).
