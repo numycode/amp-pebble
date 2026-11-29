@@ -16,14 +16,17 @@ var PENDING_LIMIT_MS = 15 * 60 * 1000;
 var MAX_MESSAGE = 4000; // as send_to_agent's schema says; the host may not enforce it
 var MAX_TEXT = 1500; // longest reply, question or error text a source or action returns
 var PENDING = { sending: true, queued: true, working: true };
+// Re-read while these last: a pending send, or a question the user may answer in Amp.
+var POLLED = { sending: true, queued: true, working: true, waiting_for_user: true };
 
 var SHORT = {
   idle: 'Idle', sending: 'Sending', queued: 'Queued', working: 'Working', replied: 'Replied',
-  waiting_for_user: 'Asking', failed: 'Failed', not_sent: 'Unsent', unknown: 'Unsure', no_token: 'Setup',
+  waiting_for_user: 'Asking', answered: 'Ready', failed: 'Failed', not_sent: 'Unsent', unknown: 'Unsure', no_token: 'Setup',
 };
 var LONG = {
   idle: 'Nothing sent yet', sending: 'Sent, waiting for Amp', queued: 'Queued at Amp',
   working: 'Amp is working', replied: 'Amp replied', waiting_for_user: 'Amp has a question',
+  answered: 'Answered in Amp',
   failed: 'Amp could not do it', not_sent: 'Not sent', unknown: 'Delivery unknown',
   no_token: 'Add your Amp token in settings',
 };
@@ -102,7 +105,11 @@ async function callPuck(token, args) {
   if (body.error) throw new PuckError('UNKNOWN', 'Amp: ' + clip(body.error.message || 'error', MAX_TEXT));
   var result = body.result || {};
   var firstText = result.content && result.content[0] && result.content[0].text;
-  if (result.isError) throw new PuckError('UNKNOWN', 'Amp: ' + clip(firstText || 'error', MAX_TEXT));
+  if (result.isError) {
+    // Puck's wording for a handle whose conversation is no longer this client's current one.
+    var gone = /not found|not accessible/i.test(firstText || '');
+    throw new PuckError(gone ? 'NOT_FOUND' : 'UNKNOWN', 'Amp: ' + clip(firstText || 'error', MAX_TEXT));
+  }
   if (result.structuredContent) return result.structuredContent;
   try {
     return JSON.parse(firstText);
@@ -209,8 +216,8 @@ async function sendToAgent(args, respond) {
     return respond.error('INVALID_ARGS', 'message is longer than ' + MAX_MESSAGE + ' characters.');
   }
   var chat = args.chat_id;
-  if (chat !== undefined && chat !== null && chat !== '' && chat !== 'new') {
-    return respond.error('INVALID_ARGS', 'Only the current conversation, or "new", is supported.');
+  if (chat !== undefined && chat !== null && chat !== '' && chat !== 'new' && chat !== 'current') {
+    return respond.error('INVALID_ARGS', 'Puck can only continue its current chat ("current") or start one ("new").');
   }
   await send(message, chat === 'new', respond);
 }
@@ -239,8 +246,17 @@ function answersPendingSend(state, out) {
 }
 
 // Polls Puck only while a reply is pending; otherwise answers from localStorage.
+// The user answered Puck's question in Amp (or it went away): leave the question behind. The
+// watch doesn't show what Puck said next; the user already saw it in Amp.
+function closeQuestion(state) {
+  state.status = 'answered';
+  state.question = null;
+  state.reply = null;
+  state.error = null;
+}
+
 async function refreshPuck(state, token) {
-  if (!PENDING[state.status]) return state;
+  if (!POLLED[state.status]) return state;
   if (state.status === 'sending' && Date.now() - state.sentAt > PENDING_LIMIT_MS) {
     state.status = 'unknown';
     state.error = 'No reply came back. Check Amp before sending again.';
@@ -253,11 +269,18 @@ async function refreshPuck(state, token) {
   try {
     out = await withDeadline(callPuck(token, { action: 'read_reply', params: params }), READ_DEADLINE_MS);
   } catch (e) {
-    return state; // reads are safe to retry: the next refresh tries again
+    if (e.code !== 'NOT_FOUND' || state.status !== 'waiting_for_user') return state; // retried next refresh
+    out = null;
   }
   var now = loadState();
   // An action may have finished this send, or started another, while we read.
-  if (now.sentAt !== state.sentAt || !PENDING[now.status]) return now;
+  if (now.sentAt !== state.sentAt || now.status !== state.status) return now;
+  if (now.status === 'waiting_for_user') {
+    if (out && out.status === 'waiting_for_user') return now;
+    closeQuestion(now);
+    saveState(now);
+    return now;
+  }
   if (now.status === 'sending' && !answersPendingSend(now, out)) return now;
   applyResult(now, out);
   saveState(now);
@@ -299,6 +322,19 @@ Pebble.registerSourceHandler(async function (request, respond) {
           configured: { boolean: { value: !!token }, shortText: { text: token ? 'Yes' : 'No' } },
         },
       }],
+    });
+    return;
+  }
+  if (request.category === 'agent' && request.item === 'chats') {
+    // Puck can only continue its current chat or start a new one, so these are the two choices.
+    var last = loadState().sent;
+    var current = { name: { shortText: { text: 'Current chat' } } };
+    if (last) current.title = { longText: { text: clip(last, 120) } };
+    respond.data({
+      instances: [
+        { instanceId: 'current', properties: current },
+        { instanceId: 'new', properties: { name: { shortText: { text: 'New chat' } } } },
+      ],
     });
     return;
   }

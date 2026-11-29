@@ -144,7 +144,7 @@ test('a question is served for reading, and there is no action that answers it',
   // A send while Puck's dialog is open is held and delivered later, so nothing may send a choice.
   const answer = await host(s, puck).action('answer', { choice: 'Red' });
   assert.strictEqual(answer.code, 'INVALID_REQUEST');
-  assert.strictEqual(puck.calls.length, 1);
+  assert.strictEqual(puck.calls.filter((c) => c.args.action === 'send').length, 1);
 });
 
 test('without a token nothing is sent and agent/configured is false', async () => {
@@ -196,4 +196,54 @@ test('sends and reads work without timers, as in the phone plugin runtime', asyn
   const sent = await host(s, puck, { timers: false }).action('send_to_agent', { message: 'ping' });
   assert.strictEqual(sent.ok, true, sent.message);
   assert.strictEqual(reply(await host(s, puck, { timers: false }).source('amp', 'puck')), 'done');
+});
+
+function askedState(s, puckOut) {
+  const question = { title: 'Red or Blue?', message: null, choices: ['Red', 'Blue'], answerableBySend: true };
+  s.local.puck = JSON.stringify({ status: 'waiting_for_user', sentAt: Date.now(), sent: 'ask me', question,
+    handle: 'v1:T-1:M-1', conversationID: 'T-1' });
+  return question;
+}
+
+test('a question answered in Amp closes on the watch without showing what Puck said next', async () => {
+  const s = storage();
+  const question = askedState(s);
+  let answered = false;
+  const puck = fakePuck(() => puckResult(answered
+    ? { status: 'replied', reply: 'You picked Blue.', replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' }
+    : { status: 'waiting_for_user', reply: null, question, replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' }));
+  assert.strictEqual(status(await host(s, puck).source('amp', 'puck')), 'Amp has a question');
+  answered = true;
+  const env = await host(s, puck).source('amp', 'puck');
+  const props = env.data.instances[0].properties;
+  assert.strictEqual(props.state.longText.text, 'answered');
+  assert.deepStrictEqual([props.reply, props.question, props.choices], [undefined, undefined, undefined]);
+  assert.deepStrictEqual(puck.calls.map((c) => c.args.params.replyHandle), ['v1:T-1:M-1', 'v1:T-1:M-1']);
+  // Once closed, the source stops polling Puck.
+  await host(s, puck).source('amp', 'puck');
+  assert.strictEqual(puck.calls.length, 2);
+});
+
+test('a question whose conversation is gone closes; a network error keeps it open', async () => {
+  const s = storage();
+  askedState(s);
+  const down = fakePuck(() => { throw new TypeError('offline'); });
+  assert.strictEqual(status(await host(s, down).source('amp', 'puck')), 'Amp has a question');
+  const gone = fakePuck(() => jsonResponse(200, { jsonrpc: '2.0', id: 1,
+    result: { isError: true, content: [{ type: 'text', text: 'Puck conversation not found or not accessible' }] } }));
+  assert.strictEqual(status(await host(s, gone).source('amp', 'puck')), 'Answered in Amp');
+});
+
+test('agent/chats offers the current chat and a new one, and chat_id picks between them', async () => {
+  const s = storage();
+  s.local.puck = JSON.stringify({ status: 'replied', sent: 'Reply with pong', reply: 'pong', conversationID: 'T-1' });
+  const chats = (await host(s, fakePuck(() => { throw new Error('must not fetch'); })).source('agent', 'chats'))
+    .data.instances.map((i) => [i.instanceId, i.properties.name.shortText.text, i.properties.title && i.properties.title.longText.text]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(chats)), [['current', 'Current chat', 'Reply with pong'], ['new', 'New chat', null]]);
+  const puck = fakePuck(() => puckResult({ status: 'replied', reply: 'ok', replyHandle: 'v1:T-2:M-1', conversationID: 'T-2' }));
+  await host(s, puck).action('send_to_agent', { message: 'a', chat_id: 'current' });
+  await host(s, puck).action('send_to_agent', { message: 'b', chat_id: 'new' });
+  const bad = await host(s, puck).action('send_to_agent', { message: 'c', chat_id: 'T-old' });
+  assert.deepStrictEqual(puck.calls.map((c) => c.args.params.newConversation), [undefined, true]);
+  assert.strictEqual(bad.code, 'INVALID_ARGS');
 });

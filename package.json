@@ -61,6 +61,16 @@
           "suggestedRefreshIntervalSec": 60
         },
         {
+          "category": "agent",
+          "items": ["chats"],
+          "properties": {
+            "name": ["shortText"],
+            "title": ["longText"]
+          },
+          "supportsMultiple": true,
+          "suggestedRefreshIntervalSec": 300
+        },
+        {
           "category": "amp",
           "items": ["puck"],
           "properties": {
@@ -95,13 +105,13 @@
               },
               "chat_id": {
                 "type": ["string", "null"],
-                "description": "Omit to use the current conversation. \"new\" starts a new conversation; use it only when the user asks for one."
+                "description": "An instanceId from agent/chats. \"current\" (or omitted) continues Puck's current conversation; \"new\" starts a new one, only when the user asks for one. Puck cannot send to older conversations."
               }
             },
             "required": ["message"],
             "additionalProperties": false
           },
-          "targets": ["amp/puck"],
+          "targets": ["amp/puck", "agent/chats"],
           "callerPermissions": ["SendToAmp"]
         }
       ]

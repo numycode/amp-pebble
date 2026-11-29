@@ -70,6 +70,8 @@ Pebble also publishes agent help: `pebble new-project --ai --alloy <name>` write
 | A web-search prompt still replied inline: `send` blocked 18.3 s and returned `replied`. Short tasks finish inside the blocking `send`. | RAN |
 | **Answering a question with `send` did not reach Puck.** With `answerableBySend: true`, `send` of \"Reject\" returned `ok` in 1.3 s with `status: waiting_for_user`, the same question and a new handle. `read_reply` 2.5 min later: still the same open question. The Amp thread shows no \"Reject\" message: Puck asked through an `ask_user_choice` dialog that is still open (dialog created 19:58:09, when the answer was sent). Whether the message is queued behind the dialog or dropped is unknown. Do not rely on `answerableBySend` until this is understood. 2026-11-28. | RAN |
 | **A `send` while Puck's `ask_user_choice` dialog is open is queued, not answered.** The emulator's \"Reject\" (19:54) was held; at 23:41 a new message (\"pong\", from Agent Chat on the owner's phone) cancelled the dialog, Puck replied \"pong\", then the queued \"Reject\" was delivered and Puck said nothing was pending. So answering a question by `send` does not answer it, and the answer shows up later, out of context. 2026-11-28. | RAN |
+| **`send` can only reach Puck's current conversation or a new one** (`puck` schema: `message`, `attachments?`, `newConversation?`; no conversation ID). So `agent/chats` serves two instances, `current` and `new`, not a list of past chats. 2026-11-29. | RAN (schema) |
+| `read_reply` with a handle from a conversation that is no longer this client's current one returns `isError: true`, text \"Puck conversation not found or not accessible\" (HTTP 200). A handle in the current conversation still reads. After a question is answered in Amp, the old handle reads `replied` with Puck's next reply. 2026-11-29. | RAN |
 | What `working` and `queued` look like, and how long `send` blocks before returning `working` on a long task. Not seen in 4 sends (7.9 to 18.3 s, all inline). | OPEN |
 | Amp offers a narrower credential than a full account access token (for example a service account API key usable on `/mcp`). | OPEN |
 
@@ -165,6 +167,12 @@ Checked in code and in the built pbw, no sends:
 - Input limits added: `send_to_agent` refuses messages over 4000 characters (the schema's limit, which the host may not enforce), and settings refuses a token with spaces or non-ASCII before contacting Amp. Tests for both (15 pass; each fails with its check removed).
 - Permissions: `SendToAmp` is `write` because SDK 4.44 rejects `dangerous`. Whether the phone asks for `SendToAmp` and `InvokeAction` on install, and whether our own app must declare its own plugin's permissions, is OPEN until step 6.
 - Still DRAFT for the owner: permission label, the three `reason` strings, the account-wide token warning.
+
+### Question close and chat picker (2026-11-29, owner request)
+
+- While `waiting_for_user`, `amp/puck` keeps polling `read_reply` with the question's handle. When it reads anything but `waiting_for_user`, or Puck says the conversation is not found, the state becomes `answered`: question and reply cleared (the owner already saw the reply in Amp), the watch shows \"Ready\" with \"You answered Amp's question in Amp.\" and polling stops. A network error keeps the question open.
+- SELECT opens a \"Send to\" picker like Agent Chat's: **Current chat** (labelled with your last message) or **New chat**; BACK closes it. This replaces hold-SELECT-for-new. The plugin serves `agent/chats` with the same two instances, and `send_to_agent` accepts `chat_id` `current`, `new` or nothing.
+- Checked in the emulator with saved state and a temporary build that refused sends: the answered screen, the picker, and that \"Current chat\" sends no `chat_id` and \"New chat\" sends `chat_id: \"new\"`. 19 tests. Not yet run on the phone.
 
 ## Build and emulator commands (orb or dev machine shell)
 

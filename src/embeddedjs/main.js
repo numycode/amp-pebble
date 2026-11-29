@@ -4,13 +4,16 @@
 // - A header band whose colour and label give the state at a glance (blue while Amp works,
 //   green when it replied, orange when it asks something, red when something failed), with a
 //   sweeping progress line and elapsed seconds while waiting.
-// - An action bar on the right for the three buttons: arrows only when there is more to scroll,
-//   a microphone (dictate) or a check mark (pick a choice) on SELECT.
+// - An action bar on the right for the three buttons: arrows only when there is more to scroll
+//   or pick, a microphone (dictate) or a check mark (choose) on SELECT.
 // - Conversation view: what you sent (small, grey), then Amp's reply, large when it is short.
 // - Question view: the question and its choices, read-only. Answer in Amp: a send while Puck's
-//   question is open is held and delivered later, out of context (see AGENTS.md).
+//   question is open is held and delivered later, out of context (see AGENTS.md). Once the user
+//   answers in Amp the question closes back to the ready screen; Puck's next reply isn't shown.
 // - Full-screen cards for what the user has to fix: no token, a denied permission.
-// - A confirm dialog (SELECT = yes, BACK = no) before starting a new conversation. Short vibration when Amp answers, double when it asks.
+// - SELECT opens a chat picker, as Agent Chat does: Puck's current chat (labelled with your last
+//   message) or a new chat. Puck can't send to older chats. BACK closes the picker.
+// - Short vibration when Amp answers, double when it asks.
 // - The last view is kept on the watch, so reopening the app shows it straight away.
 import Poco from "commodetto/Poco";
 import Button from "pebble/button";
@@ -48,6 +51,7 @@ const STATES = {
 	working: ["Working", BLUE],
 	replied: ["Amp replied", GREEN],
 	waiting_for_user: ["Amp asks", ORANGE],
+	answered: ["Ready", GREY],
 	failed: ["Failed", RED],
 	not_sent: ["Not sent", RED],
 	unknown: ["Check Amp", ORANGE],
@@ -75,7 +79,7 @@ const ui = {
 	items: [],
 	height: 0,
 	replyTop: 0,
-	confirm: null, // { title, body, yes }
+	chooser: null, // { sel } while the chat picker is open
 	toast: null,
 	toastTimer: null,
 	phase: 0,
@@ -134,10 +138,10 @@ function layoutConversation() {
 	const items = [];
 	let y = 6;
 	ui.replyTop = 0;
-	if (!model.sent && !model.body) {
+	if (model.state === "answered" || (!model.sent && !model.body)) {
 		y = 34;
-		y = addText(items, y, "Press SELECT and speak to send a message to Amp.", font18, TEXT);
-		y = addText(items, y + 10, "Hold SELECT to start a new conversation.", font14, MUTED);
+		if (model.state === "answered") y = addText(items, 10, "You answered Amp's question in Amp.", font14b, GREEN) + 10;
+		y = addText(items, y, "Press SELECT, pick a chat and speak to send a message to Amp.", font18, TEXT);
 		return finish(items, y);
 	}
 	if (model.sent) {
@@ -292,10 +296,34 @@ function drawCard(color, mark, title, body, actions) {
 	if (width === CW) drawActionBar(...actions);
 }
 
+// The chat picker: Puck's current chat or a new one.
+function drawChooser() {
+	render.fillRectangle(WHITE, 0, 0, CW, H);
+	render.fillRectangle(BLUE, 0, 0, CW, HEADER);
+	render.drawText("Send to", font18b, WHITE, PAD, 4);
+	const rows = [
+		["Current chat", model.sent ? "Last: " + model.sent : "Continue your Amp chat"],
+		["New chat", "Start a fresh conversation"],
+	];
+	let y = HEADER + 10;
+	rows.forEach(([title, sub], i) => {
+		const subLines = clipLines(wrap(sub, font14, CW - 2 * PAD - 12), 2, font14, CW - 2 * PAD - 12);
+		const h = font18b.height + subLines.length * font14.height + 14;
+		const on = ui.chooser.sel === i;
+		if (on) render.drawRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, BLUE, 6);
+		else render.frameRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, LINE, 6);
+		render.drawText(title, font18b, on ? WHITE : TEXT, PAD + 6, y + 5);
+		subLines.forEach((line, j) => render.drawText(line, font14, on ? WHITE : MUTED, PAD + 6,
+			y + 5 + font18b.height + j * font14.height));
+		y += h + 8;
+	});
+	drawActionBar(ui.chooser.sel > 0 ? "up" : null, "check", ui.chooser.sel < 1 ? "down" : null);
+}
+
 function draw() {
 	render.begin();
-	if (ui.confirm) {
-		drawCard(ORANGE, "?", ui.confirm.title, ui.confirm.body + "\n\nBACK to cancel.", [null, "check", null]);
+	if (ui.chooser) {
+		drawChooser();
 	} else if (model.state === "no_token") {
 		drawCard(BLUE, "+", "Connect Amp",
 			"On your phone, open the Pebble app, then Apps, Plugins, Amp, Settings, and add your Amp access token.",
@@ -317,7 +345,7 @@ function draw() {
 // Cheap redraw of the header only, for the progress sweep and the seconds counter.
 function tick() {
 	ui.phase += 1;
-	if (ui.confirm || view() === "card") return;
+	if (ui.chooser || view() === "card") return;
 	render.begin(0, 0, CW, HEADER);
 	drawHeader();
 	render.end();
@@ -480,17 +508,17 @@ function dictate(mode) {
 	}
 }
 
-// BACK only belongs to the app while a confirm dialog is open; otherwise it exits as usual.
+// BACK only belongs to the app while the chat picker is open; otherwise it exits as usual.
 let backButton = null;
 
-function confirm(title, body, yes) {
-	ui.confirm = { title, body, yes };
-	backButton = new Button({ types: ["back"], onPush(down) { if (down) closeConfirm(); } });
+function openChooser() {
+	ui.chooser = { sel: 0 };
+	backButton = new Button({ types: ["back"], onPush(down) { if (down) closeChooser(); } });
 	draw();
 }
 
-function closeConfirm() {
-	ui.confirm = null;
+function closeChooser() {
+	ui.chooser = null;
 	if (backButton) backButton.close();
 	backButton = null;
 	draw();
@@ -505,25 +533,25 @@ function scrollBy(dy) {
 const STEP = VIEW_H - font18.height * 2;
 
 function move(dir) {
-	if (ui.confirm || view() === "card") return;
+	if (ui.chooser) {
+		ui.chooser.sel = Math.max(0, Math.min(1, ui.chooser.sel + dir));
+		return draw();
+	}
+	if (view() === "card") return;
 	scrollBy(dir * STEP);
 }
 
-function select(long) {
-	if (ui.confirm) {
-		const yes = ui.confirm.yes;
-		closeConfirm();
-		return yes();
+function select() {
+	if (ui.chooser) {
+		const mode = ui.chooser.sel === 0 ? "send" : "new";
+		closeChooser();
+		return dictate(mode);
 	}
 	if (model.state === "no_token") return;
 	if (model.state === "denied") return dictate("send");
 	if (view() === "question") return toast("Answer this in Amp on your phone.");
 	if (PENDING[model.state]) return toast("Amp is still working. Wait for its reply first.");
-	if (long) {
-		return confirm("New conversation?", "Your next message starts a fresh conversation with Amp.",
-			() => dictate("new"));
-	}
-	dictate("send");
+	openChooser();
 }
 
 new Button({
@@ -535,11 +563,7 @@ new Button({
 new Button({
 	types: ["select"],
 	single: true,
-	long: true,
-	onPush(down, type, recognizer) {
-		if (!down) return;
-		select(recognizer === "long");
-	},
+	onPush(down) { if (down) select(); },
 });
 
 // The system dictation and confirm screens cover the app; repaint all of it when it is back.
