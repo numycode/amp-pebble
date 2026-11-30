@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '../src/pkjs/index.js'), 'utf8');
 
-function phone({ refuse = 0 } = {}) {
+function phone({ refuse = 0, permissions = null, actionResult = { ok: true } } = {}) {
   const listeners = {};
   const sent = [];
   const invoked = [];
@@ -26,7 +26,8 @@ function phone({ refuse = 0 } = {}) {
         sent.push(msg);
         ok();
       },
-      invokeAction: (call) => { invoked.push(call); return Promise.resolve({ ok: true }); },
+      invokeAction: (call) => { invoked.push(call); return Promise.resolve(actionResult); },
+      ...(permissions ? { permissions: { query: async (key) => permissions[key] } } : {}),
     },
   };
   vm.runInNewContext(SCRIPT, sandbox);
@@ -153,4 +154,55 @@ test('a source read from before Back to Ready does not flash the reply; a later 
   assert.deepStrictEqual(p.sent.map((m) => m.STATE || m.BODY).filter(Boolean),
     ['replied', 'reply', 'idle', 'replied', 'later']);
   assert.deepStrictEqual(p.invoked.map((c) => c.action), ['clear']);
+});
+
+test('the Allow Amp card shows until every permission is answered, then closes on the next poll', async () => {
+  const UUID = 'ca09a474-73e1-4b70-81b5-bdf26e63bd74';
+  const perms = { 'Internet/ampcode.com': 'granted', [UUID + ':SendToAmp']: 'prompt', [UUID + ':InvokeAction']: 'prompt' };
+  const p = phone({ permissions: perms });
+  p.data({ state: long('replied'), reply: long('pong') });
+  await p.tick();
+  assert.deepStrictEqual(p.sent.map((m) => m.STATE || m.BODY), ['replied', 'pong', 'denied']);
+  perms['Internet/ampcode.com'] = 'prompt';
+  perms[UUID + ':SendToAmp'] = 'granted';
+  p.command({ CMD: 'poll' });
+  await p.tick();
+  assert.strictEqual(p.sent.length, 3, 'Internet is still unanswered');
+  // InvokeAction on our own plugin is never checked when used, so unanswered it holds nothing.
+  perms['Internet/ampcode.com'] = 'granted';
+  p.command({ CMD: 'poll' });
+  await p.tick();
+  assert.deepStrictEqual(p.sent.slice(3).map((m) => m.STATE || m.BODY), ['replied', 'pong']);
+  // A permission the app needs, turned off later, brings the card back.
+  perms['Internet/ampcode.com'] = 'denied';
+  p.command({ CMD: 'hello' });
+  await p.tick();
+  assert.strictEqual(p.sent[p.sent.length - 1].STATE, 'denied');
+});
+
+test('a send that worked while InvokeAction is unanswered is not covered by the Allow Amp card', async () => {
+  const UUID = 'ca09a474-73e1-4b70-81b5-bdf26e63bd74';
+  const perms = { 'Internet/ampcode.com': 'granted', [UUID + ':SendToAmp']: 'granted', [UUID + ':InvokeAction']: 'prompt' };
+  const p = phone({ permissions: perms });
+  p.command({ CMD: 'send', TEXT: 'hi' });
+  await p.tick();
+  p.command({ CMD: 'poll' });
+  await p.tick();
+  p.data({ state: long('replied'), sent: long('hi'), sent_at: { timestamp: { value: Math.floor(Date.now() / 1000) + 1 } }, reply: long('pong') });
+  assert.deepStrictEqual(p.sent.map((m) => m.STATE || m.BODY), ['sending', 'replied', 'pong']);
+});
+
+test('a send refused for permissions shows the old view again once allowed, not Sending', async () => {
+  const UUID = 'ca09a474-73e1-4b70-81b5-bdf26e63bd74';
+  const perms = { 'Internet/ampcode.com': 'granted', [UUID + ':SendToAmp']: 'prompt', [UUID + ':InvokeAction']: 'prompt' };
+  const p = phone({ permissions: perms, actionResult: { ok: false, code: 'PERMISSION_DENIED' } });
+  p.data({ state: long('replied'), reply: long('pong') });
+  await p.tick();
+  p.command({ CMD: 'send', TEXT: 'hi' });
+  await p.tick();
+  perms[UUID + ':SendToAmp'] = 'granted';
+  p.command({ CMD: 'poll' });
+  await p.tick();
+  const states = p.sent.map((m) => m.STATE).filter(Boolean);
+  assert.deepStrictEqual(states.slice(-2), ['denied', 'replied']);
 });

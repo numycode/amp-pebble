@@ -180,7 +180,31 @@ function poll() {
   Pebble.invokeAction({ plugin: PLUGIN, action: 'refresh', args: {} }).then(done, function () { done(null); });
 }
 
+// Installing asks only about Internet: the Pebble app leaves the plugin's own permissions out of
+// the install review, because the plugin isn't installed yet, and asks about them once the app
+// runs (AGENTS.md). Until they're answered the watch shows its "Allow Amp" card; the watch's polls
+// re-check, so the card closes by itself. InvokeAction on our own plugin is never checked when
+// used (mobileapp PluginClient.run), so it never holds the card: a send works without it, and a
+// card raised after that send would hide its reply and invite a second send.
+var PERMISSIONS = ['Internet/ampcode.com', PLUGIN + ':SendToAmp', PLUGIN + ':InvokeAction'];
+var checking = false;
+
+function checkPermissions() {
+  if (checking || !Pebble.permissions || !Pebble.permissions.query) return; // the emulator has none
+  checking = true;
+  Promise.all(PERMISSIONS.map(function (key) { return Pebble.permissions.query(key); })).then(function (states) {
+    checking = false;
+    var blocked = states.some(function (state, i) { return (state === 'prompt' || state === 'denied') && i < 2; });
+    if (blocked === denied) return;
+    console.log('permissions: ' + states.join(', '));
+    denied = blocked;
+    if (lastView) push(lastView, true);
+    else update({ state: 'idle', sent: '', choices: '', body: '' });
+  }, function () { checking = false; });
+}
+
 Pebble.addEventListener('ready', function () {
+  checkPermissions();
   Pebble.subscribeToSource({
     plugin: PLUGIN,
     category: 'amp',
@@ -213,6 +237,7 @@ Pebble.addEventListener('ready', function () {
 
 function invoke(action, args) {
   denied = false;
+  var before = lastView;
   // Show the send straight away; the plugin's own state follows within a refresh.
   sentSince = Date.now() / 1000;
   update({ state: 'sending', sent: plain(args.message), sentAt: sentSince,
@@ -226,6 +251,9 @@ function invoke(action, args) {
     sentSince = 0; // the plugin may not have recorded the send; show whatever it has
     if (result.code === 'PERMISSION_DENIED') {
       denied = true;
+      // Nothing was sent: once the permissions are allowed, show what was there before, not
+      // a "Sending" view for a message that never went.
+      lastView = before || { state: 'idle', sent: '', choices: '', body: '' };
       push(lastView, true);
     } else {
       toWatch({ TOAST: clipBytes(plain(result.message || result.code), FIELD_BYTES) });
@@ -244,8 +272,10 @@ Pebble.addEventListener('appmessage', function (e) {
   if (cmd === 'hello') {
     if (lastView) push(lastView, true);
     poll(); // the watch was away (dictation, another app): catch up now
+    checkPermissions();
   } else if (cmd === 'poll') {
     poll();
+    checkPermissions();
   } else if (cmd === 'clear') {
     // Back to Ready: shown at once; the plugin's idle state follows.
     clearedAt = Date.now() / 1000;

@@ -180,6 +180,41 @@ test('send_to_agent refuses an overlong message without calling Puck', async () 
   assert.strictEqual(puck.calls.length, 0);
 });
 
+test('a prefix set in settings goes in front of every message and counts toward the limit', async () => {
+  const s = storage();
+  const puck = fakePuck(() => puckResult({ status: 'replied', reply: 'ok', replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' }));
+  const saved = await host(s, puck).config({ type: 'savePrefix', prefix: '[from watch] ' });
+  assert.deepStrictEqual([saved.ok, saved.prefix], [true, '[from watch] ']);
+  assert.strictEqual((await host(s, puck).config({ type: 'status' })).prefix, '[from watch] ');
+  // Any caller, such as Agent Chat, gets it; the trailing space is kept and the message trimmed.
+  await host(s, puck).action('send_to_agent', { message: '  hello  ', chat_id: 'current' });
+  assert.strictEqual(puck.calls[0].args.params.message, '[from watch] hello');
+  // The watch shows what the user said, not the prefix.
+  assert.strictEqual(JSON.parse(s.local.puck).sent, 'hello');
+  // 13 + 3987 = 4000 goes; one more character does not, and nothing is sent.
+  assert.strictEqual((await host(s, puck).action('send_to_agent', { message: 'x'.repeat(3987) })).ok, true);
+  const long = await host(s, puck).action('send_to_agent', { message: 'x'.repeat(3988) });
+  assert.strictEqual(long.code, 'INVALID_ARGS');
+  assert.match(long.message, /3987 characters/);
+  assert.strictEqual(puck.calls.length, 2);
+  // Never stored with the token; a blank prefix turns it off.
+  assert.deepStrictEqual(Object.keys(s.secure), ['ampToken']);
+  assert.strictEqual((await host(s, puck).config({ type: 'savePrefix', prefix: '   ' })).prefix, '');
+  await host(s, puck).action('send_to_agent', { message: 'plain' });
+  assert.strictEqual(puck.calls[2].args.params.message, 'plain');
+  // Typed without a trailing space, it still reads as its own word.
+  await host(s, puck).config({ type: 'savePrefix', prefix: '[from watch]' });
+  await host(s, puck).action('send_to_agent', { message: 'hi' });
+  assert.strictEqual(puck.calls[3].args.params.message, '[from watch] hi');
+});
+
+test('settings refuses an overlong prefix and keeps the old one', async () => {
+  const s = storage();
+  s.local.messagePrefix = 'old ';
+  const out = await host(s, fakePuck(() => { throw new Error('must not fetch'); })).config({ type: 'savePrefix', prefix: 'p'.repeat(201) });
+  assert.deepStrictEqual([out.ok, out.prefix, s.local.messagePrefix], [false, 'old ', 'old ']);
+});
+
 test('settings refuses a token with inner whitespace before contacting Amp', async () => {
   const s = storage(null);
   const puck = fakePuck(() => { throw new Error('must not fetch'); });

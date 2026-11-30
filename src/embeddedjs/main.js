@@ -15,9 +15,11 @@
 //   message) or a new chat. Puck can't send to older chats. Its last row switches between the
 //   BACK closes the picker; on the main screen BACK exits.
 // - "Settings" with a down arrow sits at the bottom of the Ready screen; DOWN opens the settings
-//   screen (the light/dark theme), and UP or BACK there returns. A finished reply ends with
+//   screen (theme, text size, and vibration for a reply, a question and a failure; UP and DOWN
+//   pick a row, SELECT changes it), and UP from the first row or BACK returns. A finished reply ends with
 //   "Back to Ready" instead; DOWN at its end puts the reply away (the plugin's clear action).
-// - Short vibration when Amp answers, double when it asks.
+// - A vibration when a pending send ends: by default short when Amp answers or fails, double
+//   when it asks.
 // - The last view is kept on the watch, so reopening the app shows it straight away.
 import Poco from "commodetto/Poco";
 import Button from "pebble/button";
@@ -40,6 +42,7 @@ const font18 = new render.Font("Gothic-Regular", 18);
 const font18b = new render.Font("Gothic-Bold", 18);
 const font24 = new render.Font("Gothic-Regular", 24);
 const font24b = new render.Font("Gothic-Bold", 24);
+const font28 = new render.Font("Gothic-Regular", 28);
 
 const c = (rgb) => render.makeColor(rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff);
 const WHITE = c(0xffffff), BLACK = c(0x000000), TEXT = c(0x000000), MUTED = c(0x555555);
@@ -60,9 +63,44 @@ const THEMES = {
 		ink: new Map([[BLUE, c(0x55aaff)], [RED, c(0xff5555)], [GREEN, c(0x55ff55)]]),
 	},
 };
+// Watch settings are a few bytes each in the watch's localStorage, which the saved view mostly
+// fills (an 8 kB file); a failed save keeps the setting until the app closes.
+function savePref(key, value) {
+	try {
+		localStorage.setItem(key, value);
+	} catch (e) {
+		console.log("could not save " + key + ": " + e);
+	}
+}
+function loadPref(key, values, fallback) {
+	const v = localStorage.getItem(key);
+	return typeof v === "string" && v.length === fallback.length && [...v].every((ch) => values.includes(ch)) ? v : fallback;
+}
+
 let themeName = localStorage.getItem("theme") === "dark" ? "dark" : "light";
 let T = THEMES[themeName];
 const ink = (color) => T.ink.get(color) ?? color;
+
+// Text size for replies and questions. Medium is the original look.
+const SIZES = {
+	s: { name: "Small", body: font14, short: font18, title: font14b },
+	m: { name: "Medium", body: font18, short: font24, title: font18b },
+	l: { name: "Large", body: font24, short: font28, title: font24b },
+};
+let size = loadPref("size", "sml", "m");
+let F = SIZES[size];
+
+// Vibration when a pending send ends, one letter each for a reply, a question and a failure.
+// The defaults are what the app always did: short on a reply or a failure, double on a question.
+const VIBES = {
+	o: ["Off", () => {}],
+	s: ["Short", () => Vibes.shortPulse()],
+	l: ["Long", () => Vibes.longPulse()],
+	d: ["Double", () => Vibes.doublePulse()],
+};
+const REPLY = 0, QUESTION = 1, FAILURE = 2;
+let vibe = loadPref("vibe", "osld", "sds");
+const FAILED = { failed: true, not_sent: true, unknown: true, denied: true };
 
 const PENDING = { sending: true, queued: true, working: true };
 const POLL_MS = 5000;
@@ -104,8 +142,7 @@ const ui = {
 	height: 0,
 	replyTop: 0,
 	chooser: null, // { sel } while the chat picker is open
-	settings: false, // the settings screen is open
-	lastMove: 0, // when UP or DOWN last moved the main screen
+	settings: null, // { sel } while the settings screen is open
 	footer: null, // "Settings" on Ready, "Back to Ready" under a finished reply, else null
 	toast: null,
 	toastTimer: null,
@@ -152,6 +189,10 @@ function clipLines(lines, max, font, width) {
 	return lines;
 }
 
+// Lines per laid-out item. A reply of 375 short lines crashed the watch with one item per line
+// or per paragraph (each item costs several slots); one array for a whole long reply failed too.
+const ITEM_LINES = 20;
+
 // Items are positioned in content coordinates (0 = just below the header).
 function addText(items, y, text, font, color, max) {
 	if (max) {
@@ -159,12 +200,23 @@ function addText(items, y, text, font, color, max) {
 		items.push({ lines, font, color, x: PAD, y });
 		return y + lines.length * font.height;
 	}
-	// One item per paragraph: one item per line, or one array for a whole long reply, runs the
-	// watch out of memory (a 6 kB allocation failed at 6000 characters).
-	for (const para of String(text).split("\n")) {
-		const lines = wrap(para, font, CW - 2 * PAD);
-		items.push({ lines, font, color, x: PAD, y });
-		y += lines.length * font.height;
+	let item = null;
+	const add = (line) => {
+		if (!item || item.lines.length >= ITEM_LINES) {
+			item = { lines: [], font, color, x: PAD, y };
+			items.push(item);
+		}
+		item.lines.push(line);
+		y += font.height;
+	};
+	// Paragraph by paragraph, not split("\n"): an array of every paragraph at once is itself
+	// too big for a reply of short lines.
+	text = String(text);
+	for (let start = 0; start <= text.length;) {
+		let end = text.indexOf("\n", start);
+		if (end < 0) end = text.length;
+		wrap(text.slice(start, end), font, CW - 2 * PAD).forEach(add);
+		start = end + 1;
 	}
 	return y;
 }
@@ -188,9 +240,9 @@ function layoutConversation() {
 		y = addText(items, y, "Amp is working on it. You can leave the app; the reply waits here.", font18, T.muted);
 	} else if (model.body) {
 		const color = model.state === "failed" || model.state === "not_sent" ? ink(RED) : T.text;
-		let font = font18;
+		let font = F.body;
 		if (model.state === "replied" && model.body.length < 120
-			&& wrap(model.body, font24, CW - 2 * PAD).length <= 4) font = font24;
+			&& wrap(model.body, F.short, CW - 2 * PAD).length <= 4) font = F.short;
 		y = addText(items, y, model.body, font, color);
 	} else if (model.state === "replied") {
 		y = addText(items, y, "Amp replied with no text. Open the conversation in Amp to see it.", font18, T.muted);
@@ -203,12 +255,12 @@ function layoutQuestion() {
 	// The question's title is its first line; any further detail follows in regular weight.
 	const body = model.body || "Amp is waiting for your answer.";
 	const cut = body.indexOf("\n");
-	let y = addText(items, 6, cut < 0 ? body : body.slice(0, cut), font18b, T.text);
+	let y = addText(items, 6, cut < 0 ? body : body.slice(0, cut), F.title, T.text);
 	y = addText(items, y + 2, "Answer this in Amp on your phone.", font14b, ink(ORANGE));
-	if (cut >= 0) y = addText(items, y + 4, body.slice(cut + 1), font18, T.text);
+	if (cut >= 0) y = addText(items, y + 4, body.slice(cut + 1), F.body, T.text);
 	// Choices are listed, not offered as buttons: they can only be picked in Amp.
 	if (model.choices.length) {
-		y = addText(items, y + 6, "Choices: " + model.choices.join(" \u00b7 "), font18, T.muted);
+		y = addText(items, y + 6, "Choices: " + model.choices.join(" \u00b7 "), F.body, T.muted);
 	}
 	return finish(items, y);
 }
@@ -372,26 +424,57 @@ function drawChooser() {
 	drawActionBar(ui.chooser.sel > 0 ? "up" : null, "check", ui.chooser.sel < 1 ? "down" : null);
 }
 
-// Settings, below the main screen: one row, the theme, which SELECT flips in place.
+// Settings, below the main screen. SELECT changes the picked row in place.
+const SETTINGS_ROWS = [
+	{ label: "Theme", value: () => (themeName === "dark" ? "Dark" : "Light"), change: toggleTheme },
+	{ label: "Text size", value: () => F.name, change: nextSize },
+	{ label: "Reply", group: "Vibrate on", value: () => VIBES[vibe[REPLY]][0], change: () => nextVibe(REPLY) },
+	{ label: "Question", value: () => VIBES[vibe[QUESTION]][0], change: () => nextVibe(QUESTION) },
+	{ label: "Failure", value: () => VIBES[vibe[FAILURE]][0], change: () => nextVibe(FAILURE) },
+];
+
 function drawSettings() {
 	render.fillRectangle(T.bg, 0, 0, CW, H);
 	render.fillRectangle(GREY, 0, 0, CW, HEADER);
 	render.drawText("Settings", font18b, WHITE, PAD, 4);
-	const y = HEADER + 10;
-	const h = font18b.height + 8;
-	const value = themeName === "dark" ? "Dark" : "Light";
-	render.drawRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, BLUE, 6);
-	render.drawText("Theme", font18b, WHITE, PAD + 6, y + 3);
-	render.drawText(value, font18, WHITE, CW - PAD - 4 - render.getTextWidth(value, font18), y + 3);
-	drawActionBar("up", "check", null);
+	const h = font18b.height + 6;
+	let y = HEADER + 6;
+	SETTINGS_ROWS.forEach((row, i) => {
+		if (row.group) {
+			render.drawText(row.group, font14b, T.muted, PAD, y);
+			y += font14b.height + 2;
+		}
+		const on = ui.settings.sel === i;
+		if (on) render.drawRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, BLUE, 6);
+		else render.frameRoundRect(PAD - 2, y, CW - 2 * PAD + 4, h, T.line, 6);
+		const value = row.value();
+		render.drawText(row.label, font18b, on ? WHITE : T.text, PAD + 6, y + 2);
+		render.drawText(value, font18, on ? WHITE : T.muted, CW - PAD - 4 - render.getTextWidth(value, font18), y + 2);
+		y += h + 4;
+	});
+	drawActionBar("up", "check", ui.settings.sel < SETTINGS_ROWS.length - 1 ? "down" : null);
 }
 
 function toggleTheme() {
 	themeName = themeName === "dark" ? "light" : "dark";
 	T = THEMES[themeName];
-	localStorage.setItem("theme", themeName);
+	savePref("theme", themeName);
 	relayout(false); // laid-out text carries its colour
-	draw();
+}
+
+function nextSize() {
+	size = { s: "m", m: "l", l: "s" }[size];
+	F = SIZES[size];
+	savePref("size", size);
+	relayout(false);
+}
+
+// Plays the new choice, so you feel what you picked.
+function nextVibe(which) {
+	const next = "osld"["osld".indexOf(vibe[which]) + 1] || "o";
+	vibe = vibe.slice(0, which) + next + vibe.slice(which + 1);
+	savePref("vibe", vibe);
+	VIBES[next][1]();
 }
 
 function draw() {
@@ -444,7 +527,9 @@ function updateTicker() {
 	// Also until the phone's first full state arrives: at launch both it and the reply to "hello"
 	// can land while the app is still starting and be lost, and the phone doesn't resend what it
 	// thinks the watch already has (emulator, 2026-11-29).
-	const poll = connected && (!fresh || PENDING[model.state] || model.state === "waiting_for_user");
+	// And while the "Allow Amp" card is up, so it closes once the permissions are allowed.
+	const poll = connected && (!fresh || PENDING[model.state] || model.state === "waiting_for_user"
+		|| model.state === "denied");
 	if (poll && !ui.poller) ui.poller = setInterval(nudge, POLL_MS);
 	if (!poll && ui.poller) {
 		clearInterval(ui.poller);
@@ -559,6 +644,8 @@ function apply(meta, body) {
 	model.state = meta.state;
 	model.sent = meta.sent;
 	model.body = body;
+	// The Allow Amp card replaces Settings; when it closes, the main screen shows, not Settings.
+	if (meta.state === "denied") ui.settings = null;
 	model.choices = meta.choices;
 	if (PENDING[meta.state]) model.since = Date.now() - meta.age * 1000;
 	fresh = true;
@@ -576,8 +663,8 @@ function apply(meta, body) {
 	}
 	// Feel it when Amp finishes something you were waiting for, not on every launch.
 	if (PENDING[before] && !PENDING[model.state]) {
-		if (model.state === "waiting_for_user") Vibes.doublePulse();
-		else Vibes.shortPulse();
+		const which = model.state === "waiting_for_user" ? QUESTION : FAILED[model.state] ? FAILURE : REPLY;
+		VIBES[vibe[which]][1]();
 	}
 	relayout(true);
 	updateTicker();
@@ -642,7 +729,7 @@ function closeChooser() {
 }
 
 function showSettings(on) {
-	ui.settings = on;
+	ui.settings = on ? { sel: 0 } : null;
 	draw();
 }
 
@@ -666,18 +753,22 @@ function scrollBy(dy) {
 
 const STEP = VIEW_H - font18.height * 2;
 
-function move(dir) {
+function move(dir, newPress) {
 	if (ui.chooser) {
 		ui.chooser.sel = Math.max(0, Math.min(1, ui.chooser.sel + dir));
 		return draw();
 	}
 	if (view() === "card") return;
-	if (ui.settings) return dir < 0 && showSettings(false);
+	if (ui.settings) {
+		const sel = ui.settings.sel + dir;
+		if (sel < 0) return showSettings(false);
+		ui.settings.sel = Math.min(sel, SETTINGS_ROWS.length - 1);
+		return draw();
+	}
 	// Holding DOWN repeats every 150 ms; it scrolls to the end and stops there. Only a fresh
-	// press goes on to the footer, so a held button can't put a reply away unread.
-	const now = Date.now();
-	const newPress = now - ui.lastMove > 400;
-	ui.lastMove = now;
+	// press goes on to the footer, so a held button can't put a reply away unread. The button
+	// says which clicks are repeats: timing them with Date.now() failed, as the watch clock
+	// jumps by a second while held (emulator, 2026-11-30).
 	if (dir > 0 && ui.footer && ui.scroll >= maxScroll()) {
 		if (!newPress) return;
 		if (ui.footer === SETTINGS) return showSettings(true);
@@ -693,7 +784,10 @@ function select() {
 		return busy() || dictate(mode);
 	}
 	if (model.state === "no_token") return;
-	if (ui.settings && view() !== "card") return toggleTheme();
+	if (ui.settings && view() !== "card") {
+		SETTINGS_ROWS[ui.settings.sel].change();
+		return draw();
+	}
 	if (model.state === "denied") return dictate("send");
 	if (!busy()) openChooser();
 }
@@ -708,7 +802,7 @@ function busy() {
 new Button({
 	types: ["up", "down"],
 	single: { repeat: 150 },
-	onPush(down, type) { if (down) move(type === "up" ? -1 : 1); },
+	onPush(down, type, recognizer, count, repeat) { if (down) move(type === "up" ? -1 : 1, !repeat); },
 });
 
 new Button({

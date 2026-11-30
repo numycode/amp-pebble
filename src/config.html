@@ -13,7 +13,8 @@
   button { font: inherit; padding: 10px 14px; margin: 10px 8px 0 0; border-radius: 6px; border: 1px solid #333; background: #111; color: #fff; }
   button.secondary { background: #fff; color: #111; }
   button:disabled { opacity: 0.5; }
-  #status { margin-top: 14px; min-height: 1.4em; }
+  #status, #prefixStatus { margin-top: 14px; min-height: 1.4em; }
+  .note { margin: 0 0 8px; color: #444; }
   .error { color: #b00; }
 </style>
 </head>
@@ -29,6 +30,13 @@
 <button id="save" disabled>Check and save</button>
 <button id="remove" class="secondary" disabled>Remove token</button>
 <div id="status"></div>
+
+<!-- Owner-written (2026-11-30). -->
+<label for="prefix">Message prefix (optional)</label>
+<p class="note" id="prefixNote">What you put into this box will prefix messages this plugin sends to Amp. Amp sees it as part of your message. Leave it empty to disable this feature. This can be used to let Puck know you sent this on your watch.</p>
+<input id="prefix" type="text" maxlength="200" placeholder="For example: [from watch]" autocomplete="off" autocapitalize="off" spellcheck="false">
+<button id="savePrefix" disabled>Save prefix</button>
+<div id="prefixStatus"></div>
 
 <script>
   // The token goes straight to the plugin, which checks it and keeps it in Pebble.secureStorage.
@@ -48,7 +56,9 @@
   async function ask(message) {
     saveButton.disabled = removeButton.disabled = true;
     try {
-      show(await Pebble.sendMessage('plugin', message));
+      var reply = await Pebble.sendMessage('plugin', message);
+      show(reply);
+      return reply;
     } catch (e) {
       show({ error: 'The plugin did not answer. Close and reopen settings.' });
     } finally {
@@ -63,8 +73,33 @@
   });
   removeButton.addEventListener('click', function () { ask({ type: 'removeToken' }); });
 
-  Pebble.addEventListener('ready', function (e) {
-    if (e.target === 'plugin') ask({ type: 'status' });
+  // The prefix is not a secret: the plugin keeps it in its localStorage, apart from the token.
+  var prefixInput = document.getElementById('prefix');
+  var prefixButton = document.getElementById('savePrefix');
+
+  function showPrefix(reply, saved) {
+    if (typeof reply.prefix === 'string') prefixInput.value = reply.prefix;
+    var status = document.getElementById('prefixStatus');
+    status.className = reply.error ? 'error' : '';
+    status.textContent = reply.error || (saved ? (reply.prefix ? 'Prefix saved.' : 'No prefix: messages are sent as they are.') : '');
+  }
+
+  prefixButton.addEventListener('click', async function () {
+    prefixButton.disabled = true;
+    try {
+      showPrefix(await Pebble.sendMessage('plugin', { type: 'savePrefix', prefix: prefixInput.value }), true);
+    } catch (e) {
+      showPrefix({ error: 'The plugin did not answer. Close and reopen settings.' });
+    } finally {
+      prefixButton.disabled = false;
+    }
+  });
+
+  Pebble.addEventListener('ready', async function (e) {
+    if (e.target !== 'plugin') return;
+    var reply = await ask({ type: 'status' });
+    if (reply) showPrefix(reply, false);
+    prefixButton.disabled = false;
   });
 </script>
 </body>

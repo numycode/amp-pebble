@@ -7,6 +7,10 @@
 var MCP_URL = 'https://ampcode.com/mcp';
 var TOKEN_KEY = 'ampToken'; // Pebble.secureStorage only. Never log it, store it elsewhere or return it.
 var STATE_KEY = 'puck';
+// Optional text put in front of every send_to_agent message, set on the settings page. Plain
+// localStorage under its own key: it is not a secret, and never sits with the token.
+var PREFIX_KEY = 'messagePrefix';
+var MAX_PREFIX = 200;
 // Callers give up on an action after 15 s by default, and a trivial send took 8 to 18 s.
 // Past this deadline the action answers "still waiting" and the amp/puck source finds the reply.
 var SEND_DEADLINE_MS = 12000;
@@ -170,7 +174,7 @@ function respondToResult(state, respond) {
 }
 
 // Sends exactly once. Never retried: a retry can deliver the message twice.
-async function send(message, newConversation, respond) {
+async function send(message, prefix, newConversation, respond) {
   var token = await Pebble.secureStorage.getItem(TOKEN_KEY);
   if (!token) {
     respond.error('AUTH_REQUIRED', 'Add your Amp token in the settings page first.');
@@ -188,7 +192,7 @@ async function send(message, newConversation, respond) {
     conversationID: newConversation ? null : before.conversationID || null,
   };
   saveState(state);
-  var params = { message: message };
+  var params = { message: prefix + message };
   if (newConversation) params.newConversation = true;
   var out;
   try {
@@ -210,17 +214,27 @@ async function send(message, newConversation, respond) {
   respondToResult(state, respond);
 }
 
+function loadPrefix() {
+  return localStorage.getItem(PREFIX_KEY) || '';
+}
+
+// Every caller's message gets the prefix (Agent Chat's and Index's too), and it counts toward
+// the length limit. `sent` keeps the message without it: that is what the user said.
 async function sendToAgent(args, respond) {
   var message = typeof args.message === 'string' ? args.message.trim() : '';
   if (!message) return respond.error('INVALID_ARGS', 'message is empty.');
-  if (message.length > MAX_MESSAGE) {
-    return respond.error('INVALID_ARGS', 'message is longer than ' + MAX_MESSAGE + ' characters.');
+  var prefix = loadPrefix();
+  // "[from watch]" and "[from watch] " both read as a separate word in front of the message.
+  if (prefix && !/\s$/.test(prefix)) prefix += ' ';
+  if (prefix.length + message.length > MAX_MESSAGE) {
+    return respond.error('INVALID_ARGS', 'message is longer than ' + (MAX_MESSAGE - prefix.length) +
+      ' characters' + (prefix ? ' (' + MAX_MESSAGE + ' with the prefix set in settings).' : '.'));
   }
   var chat = args.chat_id;
   if (chat !== undefined && chat !== null && chat !== '' && chat !== 'new' && chat !== 'current') {
     return respond.error('INVALID_ARGS', 'Puck can only continue its current chat ("current") or start one ("new").');
   }
-  await send(message, chat === 'new', respond);
+  await send(message, prefix, chat === 'new', respond);
 }
 
 // There is no `answer` action: a send while Puck's question dialog is open does not answer it.
@@ -393,7 +407,16 @@ async function checkToken(token) {
 Pebble.registerConfigHandler(async function (message, respond) {
   var type = message && message.type;
   if (type === 'status') {
-    respond({ configured: !!(await Pebble.secureStorage.getItem(TOKEN_KEY)) });
+    respond({ configured: !!(await Pebble.secureStorage.getItem(TOKEN_KEY)), prefix: loadPrefix() });
+  } else if (type === 'savePrefix') {
+    // Kept as typed, trailing space included ("[from watch] "); only blank means off.
+    var prefix = String(message.prefix || '').replace(/[\r\n]+/g, ' ');
+    if (!prefix.trim()) prefix = '';
+    if (prefix.length > MAX_PREFIX) {
+      return respond({ ok: false, prefix: loadPrefix(), error: 'The prefix can be at most ' + MAX_PREFIX + ' characters.' });
+    }
+    localStorage.setItem(PREFIX_KEY, prefix);
+    respond({ ok: true, prefix: prefix });
   } else if (type === 'saveToken') {
     var token = String(message.token || '').trim();
     if (!token) return respond({ ok: false, configured: false, error: 'Paste a token first.' });
