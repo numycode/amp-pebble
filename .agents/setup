@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Orb setup: installs the Pebble toolchain that CI pins (.github/workflows/publish.yml),
+# so `pebble build`, the emery emulator and `node --test test/*.test.js` work at once.
+# Idempotent and fast on a warm snapshot. Never logs in or reads tokens.
+set -euo pipefail
+
+PEBBLE_TOOL_VERSION=5.3.0
+PEBBLE_SDK_VERSION=4.44
+
+step() { printf '\n==> %s\n' "$*"; }
+timed() { local start=$SECONDS; "$@"; printf '    (%ss)\n' "$((SECONDS - start))"; }
+
+# waf writes the whole environment to .lock-waf_* files; keep Amp tokens out of every pebble run.
+pebble_cmd() { env -u AMP_PUCK_TOKEN -u AMP_THREADS_PAT pebble "$@" </dev/null; }
+
+export PATH="$HOME/.local/bin:$PATH"
+
+step "pebble-tool $PEBBLE_TOOL_VERSION"
+if uv tool list 2>/dev/null | grep -qx "pebble-tool v$PEBBLE_TOOL_VERSION"; then
+  echo "    already installed"
+else
+  # Python 3.14 is not supported by pebble-tool.
+  timed uv tool install --force --python 3.13 "pebble-tool==$PEBBLE_TOOL_VERSION"
+fi
+
+step "Pebble SDK $PEBBLE_SDK_VERSION"
+sdk_dir="$HOME/.local/share/pebble-sdk/SDKs/$PEBBLE_SDK_VERSION"
+if [[ -x "$sdk_dir/toolchain/bin/qemu-pebble" ]]; then
+  echo "    already installed"
+else
+  timed pebble_cmd sdk install "$PEBBLE_SDK_VERSION"
+fi
+if [[ "$(readlink -f "$sdk_dir/../current")" != "$(readlink -f "$sdk_dir")" ]]; then
+  pebble_cmd sdk activate "$PEBBLE_SDK_VERSION"
+fi
+
+step "Done"

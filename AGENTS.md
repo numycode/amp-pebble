@@ -214,7 +214,7 @@ Checked in code and in the built pbw, no sends:
 Copied from the `pebble new-project --ai --alloy` template and adjusted. Add `--vnc` to every emulator command when there is no display (always in the orb).
 
 ```
-uv tool install --python 3.13 pebble-tool && pebble sdk install latest
+.agents/setup                                      # orbs run it on start: pebble-tool 5.3.0 + SDK 4.44, as CI pins
 env -u AMP_PUCK_TOKEN pebble build               # waf writes the whole environment to .lock-waf_*; keep the token out
 env -u AMP_PUCK_TOKEN pebble install --emulator emery --vnc --logs   # logs stream; stop when done
 pebble emu-button click select --emulator emery --vnc
@@ -330,7 +330,7 @@ Permission `reason` strings in `package.json` are part of the product's honesty 
 - Ask the owner before any test sends a real message to Puck or another agent. This covers the emulator, scripts, and anything else that can reach a live conversation. Real test sends are fine once approved.
 - Real test sends use harmless text that asks for nothing, such as "Test message from the Pebble app, please ignore." Never send instructions or requests (such as "rename ..."): Puck may act on them and change things the owner doesn't want changed.
 - A UI check that goes through dictation without approval must not be able to send: stub `send()` in the plugin, or remove the emulator token (`python3 -I tools/seed-emulator-token.py --remove`). On 2026-11-29 a dark-theme UI check skipped this and, without asking, sent "Rename it to Puck Pocket" to Puck's current conversation.
-- Never ask for, print or commit a token. Run `pebble` with `env -u AMP_PUCK_TOKEN`: waf saves the full environment in `.lock-waf_*` files (gitignored, but plain text on disk). This happened once on 2026-11-28; the files were deleted and the pbw was checked clean. Tests read it from an environment variable or a private dialog. Never paste a token into a thread, command history or log.
+- Never ask for, print or commit a token. Run `pebble` with `env -u AMP_PUCK_TOKEN -u AMP_THREADS_PAT` (every Amp secret in the orb's environment): waf saves the full environment in `.lock-waf_*` files (gitignored, but plain text on disk). This happened on 2026-11-28 and again on 2026-12-02. The second time, `env -i ... bash -lc 'pebble build'` was not enough, because the orb's login shell loads the secrets again; put `env -u` on the `pebble` command itself. Both times the files were deleted and the pbw was checked clean. Tests read it from an environment variable or a private dialog. Never paste a token into a thread, command history or log.
 - Do not write the store listing text or create icons or other listing art.
 - Prefer small reversible steps. Say where each command runs (dev machine shell, emulator, phone).
 - Separate confirmed facts from guesses. Cite the page you used. Do not invent API names or behavior; if you cannot find it, say so and test it.
