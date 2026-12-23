@@ -5,14 +5,16 @@
 //   green when it replied, orange when it asks something, red when something failed), with a
 //   sweeping progress line and elapsed seconds while waiting.
 // - An action bar on the right for the three buttons: arrows only when there is more to scroll
-//   or pick, a microphone (dictate) or a check mark (choose) on SELECT.
+//   or pick, a microphone (dictate), a plus (dictate into a new chat) or a check mark (choose)
+//   on SELECT.
 // - Conversation view: what you sent (small, grey), then Amp's reply, large when it is short.
 // - Question view: the question and its choices, read-only. Answer in Amp: a send while Puck's
-//   question is open is held and delivered later, out of context (see AGENTS.md). Once the user
-//   answers in Amp the question closes back to the ready screen; Puck's next reply isn't shown.
+//   question is open is held and delivered later, out of context (see AGENTS.md). So SELECT there
+//   skips the picker and dictates into a new chat, which a stuck question can't block. Once the
+//   user answers in Amp the question closes back to the ready screen; Puck's next reply isn't shown.
 // - Full-screen cards for what the user has to fix: no token, a denied permission.
 // - SELECT opens a chat picker, as Agent Chat does: Puck's current chat (labelled with your last
-//   message) or a new chat. Puck can't send to older chats. Its last row switches between the
+//   message) or a new chat. Puck can't send to older chats. Not while Amp works on a reply.
 //   BACK closes the picker; on the main screen BACK exits.
 // - "Settings" with a down arrow sits at the bottom of the Ready screen; DOWN opens the settings
 //   screen (theme, text size, and vibration for a reply, a question and a failure; UP and DOWN
@@ -256,7 +258,7 @@ function layoutQuestion() {
 	const body = model.body || "Amp is waiting for your answer.";
 	const cut = body.indexOf("\n");
 	let y = addText(items, 6, cut < 0 ? body : body.slice(0, cut), F.title, T.text);
-	y = addText(items, y + 2, "Answer this in Amp on your phone.", font14b, ink(ORANGE));
+	y = addText(items, y + 2, "Answer this in Amp on your phone. SELECT starts a new chat.", font14b, ink(ORANGE));
 	if (cut >= 0) y = addText(items, y + 4, body.slice(cut + 1), F.body, T.text);
 	// Choices are listed, not offered as buttons: they can only be picked in Amp.
 	if (model.choices.length) {
@@ -329,6 +331,9 @@ function icon(name, cx, cy) {
 		render.drawLine(cx - 3, cy + 6, cx + 3, cy + 6, WHITE, 2);
 		render.drawLine(cx, cy + 6, cx, cy + 10, WHITE, 2);
 		render.drawLine(cx - 4, cy + 10, cx + 4, cy + 10, WHITE, 2);
+	} else if (name === "new") {
+		render.drawLine(cx - 8, cy, cx + 8, cy, WHITE, 3);
+		render.drawLine(cx, cy - 8, cx, cy + 8, WHITE, 3);
 	} else if (name === "check") {
 		render.drawLine(cx - 7, cy, cx - 2, cy + 5, WHITE, 3);
 		render.drawLine(cx - 2, cy + 5, cx + 7, cy - 6, WHITE, 3);
@@ -494,7 +499,7 @@ function draw() {
 	} else {
 		drawContent(); // first, so text scrolled under the header is covered by it
 		drawHeader();
-		const select = connected && !PENDING[model.state] && view() !== "question" ? "mic" : null;
+		const select = !connected || PENDING[model.state] ? null : view() === "question" ? "new" : "mic";
 		drawActionBar(ui.scroll > 0 ? "up" : null, select, ui.footer || ui.scroll < maxScroll() ? "down" : null);
 		drawToast();
 	}
@@ -781,7 +786,7 @@ function select() {
 	if (ui.chooser) {
 		const mode = ui.chooser.sel === 0 ? "send" : "new";
 		closeChooser();
-		return busy() || dictate(mode);
+		return busy(mode) || dictate(mode);
 	}
 	if (model.state === "no_token") return;
 	if (ui.settings && view() !== "card") {
@@ -789,13 +794,17 @@ function select() {
 		return draw();
 	}
 	if (model.state === "denied") return dictate("send");
-	if (!busy()) openChooser();
+	// An open question only blocks its own chat, so the picker would have just one row.
+	if (view() === "question") return dictate("new");
+	if (!busy("send")) openChooser();
 }
 
-// While Amp is working or asking, nothing new can be sent; says why. Returns true then.
-function busy() {
-	if (view() === "question") return toast("Answer this in Amp on your phone."), true;
+// While Amp is working on a reply nothing can be sent, and while it asks a question only a new
+// chat can (a send to the current chat would be held and land out of context). Says why and
+// returns true when `mode` ("send" or "new") can't send now.
+function busy(mode) {
 	if (PENDING[model.state]) return toast("Amp is still working. Wait for its reply first."), true;
+	if (mode === "send" && view() === "question") return toast("Answer this in Amp, or start a new chat."), true;
 	return false;
 }
 

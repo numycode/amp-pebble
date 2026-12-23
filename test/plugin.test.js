@@ -269,6 +269,29 @@ test('a question whose conversation is gone closes; a network error keeps it ope
   assert.strictEqual(status(await host(s, gone).source('amp', 'puck')), 'Answered in Amp');
 });
 
+test('a new chat can be sent while a question is open, and a late question read does not bring it back', async () => {
+  const s = storage();
+  const question = askedState(s);
+  let finishRead;
+  const puck = fakePuck((body) => {
+    const call = body.params.arguments;
+    if (call.action === 'send') return puckResult({ status: 'replied', reply: 'fresh', replyHandle: 'v1:T-2:M-1', conversationID: 'T-2' });
+    // The watch's poll for the open question, still in flight when the user sends.
+    return new Promise((r) => { finishRead = () => r(puckResult({ status: 'waiting_for_user', reply: null, question, replyHandle: 'v1:T-1:M-1', conversationID: 'T-1' })); });
+  });
+  const read = host(s, puck).action('refresh', {});
+  await new Promise((r) => setImmediate(r));
+  const sent = await host(s, puck).action('send_to_agent', { message: 'something else', chat_id: 'new' });
+  assert.deepStrictEqual([sent.ok, sent.text], [true, 'fresh']);
+  assert.deepStrictEqual(puck.calls.filter((c) => c.args.action === 'send').map((c) => c.args.params),
+    [{ message: 'something else', newConversation: true }]);
+  finishRead();
+  await read;
+  const env = await host(s, fakePuck(() => { throw new Error('must not fetch'); })).source('amp', 'puck');
+  const props = env.data.instances[0].properties;
+  assert.deepStrictEqual([status(env), reply(env), props.question], ['Amp replied', 'fresh', undefined]);
+});
+
 test('agent/chats offers the current chat and a new one, and chat_id picks between them', async () => {
   const s = storage();
   s.local.puck = JSON.stringify({ status: 'replied', sent: 'Reply with pong', reply: 'pong', conversationID: 'T-1' });
